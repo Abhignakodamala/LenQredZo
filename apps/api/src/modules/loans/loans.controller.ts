@@ -40,7 +40,7 @@ function maskGuarantor(g: any) {
 // Tenure normalized to months for monthly interest rate calculation (vaddi / % per month)
 const getTenureInMonths = (tenure: number, frequency: string): number => {
   if (frequency === 'daily') return tenure / 30;
-  if (frequency === 'weekly') return (tenure * 12) / 52;
+  if (frequency === 'weekly') return tenure / 4; // Finance standard: 4 weeks = 1 month (Higher yield for lender)
   if (frequency === 'yearly') return tenure * 12;
   return tenure; // monthly
 };
@@ -49,7 +49,7 @@ const getTenureInMonths = (tenure: number, frequency: string): number => {
 const getPeriodicRate = (monthlyRatePercent: number, frequency: string): number => {
   const r = monthlyRatePercent / 100;
   if (frequency === 'daily') return r / 30;
-  if (frequency === 'weekly') return (r * 12) / 52;
+  if (frequency === 'weekly') return r / 4;
   if (frequency === 'yearly') return r * 12;
   return r; // monthly
 };
@@ -62,7 +62,16 @@ const calculateInstallment = (
   let disbursedAmount = principal;
   const tenureMonths = getTenureInMonths(tenure, frequency);
 
-  if (interestType === 'flat') {
+  if (frequency === 'lumpsum') {
+    // CD (Lump-Sum / Bullet Repayment): single repayment at maturity after `tenure` months
+    const totalInterest = principal * (rate / 100) * tenureMonths;
+    if (deductUpfront) {
+      disbursedAmount = principal - totalInterest;
+      emiAmount = principal;
+    } else {
+      emiAmount = principal + totalInterest;
+    }
+  } else if (interestType === 'flat') {
     // Flat Monthly Rate (e.g. 1 Lakh for 10 months @ 3% per month = 1,00,000 * 0.03 * 10 = ₹30,000 interest => EMI = ₹13,000/mo)
     const totalInterest = principal * (rate / 100) * tenureMonths;
     if (deductUpfront) {
@@ -148,10 +157,16 @@ export const createLoan = async (req: any, res: Response) => {
     });
 
     const startDate = new Date();
-    const roundedEmi = Math.round(emiAmount);
-    const totalRepayable = Math.round(emiAmount * tenure);
     const emis = [];
-    if (roundEmi) {
+    if (frequency === 'lumpsum') {
+      // CD (Lump-Sum / Bullet): single due on maturity date (after `tenure` months)
+      emis.push({
+        loanId: loan.id,
+        amount: Math.round(emiAmount),
+        dueDate: getNextDueDate(startDate, tenure, 'monthly'),
+        status: 'pending'
+      });
+    } else if (roundEmi) {
       const roundedEmi = Math.round(emiAmount);
       const totalRepayable = Math.round(emiAmount * tenure);
       for (let i = 1; i <= tenure; i++) {
@@ -1075,6 +1090,9 @@ export const forecloseLoan = async (req: any, res: Response) => {
       settlementAmount,
       discount = 0,
       charges = 0,
+      rebatePercent = 0,
+      unusedDays = 0,
+      refundToBorrower = 0,
       method = 'cash',
       reference = '',
       remarks = ''
@@ -1093,30 +1111,64 @@ export const forecloseLoan = async (req: any, res: Response) => {
       return res.status(404).json({ message: 'Loan not found' });
     }
 
-    if (loan.status === 'completed' || loan.status === 'closed' || loan.status === 'foreclosed') {
+    const refundAmount = Math.max(0, Math.round(Number(refundToBorrower) || 0));
+
+    if ((loan.status === 'completed' || loan.status === 'closed' || loan.status === 'foreclosed') && refundAmount <= 0) {
       return res.status(400).json({ message: 'Loan is already closed or completed' });
     }
 
     const unpaidEmis = loan.emis.filter(e => e.status !== 'paid');
     if (unpaidEmis.length === 0) {
-      await prisma.loan.update({
+      const updatedLoan = await prisma.loan.update({
         where: { id: loanId },
-        data: { status: 'completed' }
+        data: { status: 'completed' },
+        include: {
+          customer: true,
+          guarantors: true,
+          emis: true,
+          payments: true,
+          company: true
+        }
       });
-      return res.json({ message: 'Loan has zero pending balance and is already settled.', loan });
+
+      if (refundAmount > 0 || Number(discount) > 0) {
+        await logAudit({
+          req,
+          action: 'INTEREST_REBATE_REFUND',
+          entityType: 'Loan',
+          entityId: loanId,
+          details: `Early closure interest rebate of ₹${(refundAmount || Number(discount)).toLocaleString('en-IN')} (${rebatePercent}% · ${unusedDays} unused days) returned to ${loan.customer?.name} via ${method}. Ref: ${reference || 'N/A'}. Remarks: ${remarks || 'Early payoff rebate'}`
+        });
+      }
+
+      return res.json({
+        message: refundAmount > 0
+          ? `Interest rebate refund of ₹${refundAmount.toLocaleString('en-IN')} recorded and loan settled.`
+          : 'Loan has zero pending balance and is already settled.',
+        settlementAmount: 0,
+        refundToBorrower: refundAmount,
+        loan: {
+          ...updatedLoan,
+          customer: maskCustomer(updatedLoan.customer),
+          guarantors: (updatedLoan.guarantors || []).map(maskGuarantor)
+        }
+      });
     }
 
     const totalUnpaidEmiAmount = unpaidEmis.reduce((s, e) => s + (e.amount - (e.paidAmount || 0)), 0);
     const totalUnpaidPenalty = unpaidEmis.reduce((s, e) => s + (e.penaltyPaid ? 0 : e.penalty || 0), 0);
 
-    const calculatedTotal = Math.max(0, Math.round(totalUnpaidEmiAmount + totalUnpaidPenalty + Number(charges || 0) - Number(discount || 0)));
-    const finalAmount = Number(settlementAmount) > 0 ? Math.round(Number(settlementAmount)) : calculatedTotal;
+    const netBalanceAfterRebate = Math.round(totalUnpaidEmiAmount + totalUnpaidPenalty + Number(charges || 0) - Number(discount || 0));
+    const calculatedTotal = Math.max(0, netBalanceAfterRebate);
+    const finalAmount = settlementAmount !== undefined && settlementAmount !== null && settlementAmount !== ''
+      ? Math.max(0, Math.round(Number(settlementAmount)))
+      : calculatedTotal;
+    const computedRefund = refundAmount > 0 ? refundAmount : (netBalanceAfterRebate < 0 ? Math.abs(netBalanceAfterRebate) : 0);
 
     const verified = method !== 'cash' && Boolean(reference);
 
-    // Atomically clear all EMIs, record closure payment, and mark loan completed
+    // Atomically clear all EMIs, record closure payment (if > 0), and mark loan completed
     const result = await prisma.$transaction(async (tx) => {
-      // 1. Mark every unpaid EMI as paid
       for (const emi of unpaidEmis) {
         await tx.eMI.update({
           where: { id: emi.id },
@@ -1128,20 +1180,20 @@ export const forecloseLoan = async (req: any, res: Response) => {
         });
       }
 
-      // 2. Record closure payment
-      const payment = await tx.payment.create({
-        data: {
-          loanId,
-          amount: finalAmount,
-          method: method.toLowerCase(),
-          reference: reference ? reference.trim() : `FORECLOSURE-LN${1000 + loanId}`,
-          verified,
-          status: 'completed',
-          paidAt: new Date()
-        }
-      });
+      const payment = finalAmount > 0
+        ? await tx.payment.create({
+            data: {
+              loanId,
+              amount: finalAmount,
+              method: method.toLowerCase(),
+              reference: reference ? reference.trim() : `FORECLOSURE-LN${1000 + loanId}`,
+              verified,
+              status: 'completed',
+              paidAt: new Date()
+            }
+          })
+        : null;
 
-      // 3. Update loan status to 'completed'
       const updatedLoan = await tx.loan.update({
         where: { id: loanId },
         data: { status: 'completed' },
@@ -1162,12 +1214,13 @@ export const forecloseLoan = async (req: any, res: Response) => {
       action: 'FORECLOSE_LOAN',
       entityType: 'Loan',
       entityId: loanId,
-      details: `Foreclosed loan LN${1000 + loanId} (${loan.customer?.name}). Settlement collected: ₹${finalAmount.toLocaleString('en-IN')} via ${method} (discount: ₹${Number(discount).toLocaleString('en-IN')}, charges: ₹${Number(charges).toLocaleString('en-IN')}). Remarks: ${remarks || 'Early closure'}`
+      details: `Foreclosed loan LN${1000 + loanId} (${loan.customer?.name}). Settlement collected: ₹${finalAmount.toLocaleString('en-IN')} via ${method} (rebate/discount: ₹${Number(discount).toLocaleString('en-IN')}, refund returned: ₹${computedRefund.toLocaleString('en-IN')}, unusedDays: ${unusedDays}, rebate%: ${rebatePercent}%, charges: ₹${Number(charges).toLocaleString('en-IN')}). Remarks: ${remarks || 'Early closure'}`
     });
 
     res.json({
       message: 'Loan successfully foreclosed and marked settled',
       settlementAmount: finalAmount,
+      refundToBorrower: computedRefund,
       loan: {
         ...result.updatedLoan,
         customer: maskCustomer(result.updatedLoan.customer),

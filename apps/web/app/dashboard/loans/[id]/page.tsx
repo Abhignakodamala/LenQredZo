@@ -567,8 +567,8 @@ export default function LoanDetailPage() {
               </button>
             )}
 
-            {/* Foreclose button: available when loan has pending dues */}
-            {loan.status !== 'completed' && (
+            {/* Foreclose / Early Rebate button */}
+            {(loan.status !== 'completed' || loan.deductUpfront) && (
               <button
                 onClick={() => setShowForeclosureModal(true)}
                 style={{
@@ -588,7 +588,7 @@ export default function LoanDetailPage() {
                   boxShadow: '0 1px 2px rgba(0,0,0,0.04)'
                 }}
               >
-                ⚡ Foreclose Loan
+                {loan.status === 'completed' ? '🎁 Interest Rebate / Refund' : '⚡ Foreclose / Early Rebate'}
               </button>
             )}
 
@@ -1144,7 +1144,7 @@ export default function LoanDetailPage() {
               ['Loan Type', loan.type],
               ['Interest Type', loan.interestType === 'flat' ? 'Flat Rate' : 'Reducing Balance'],
               ['Interest Rate', `${loan.interestRate}% / month`],
-              ['Frequency', loan.frequency ? loan.frequency.charAt(0).toUpperCase() + loan.frequency.slice(1) : '—'],
+              ['Frequency', loan.frequency === 'lumpsum' ? 'Lump-Sum / Bullet (CD)' : loan.frequency ? loan.frequency.charAt(0).toUpperCase() + loan.frequency.slice(1) : '—'],
               ['Tenure', loan.tenure ? `${loan.tenure} ${loan.frequency === 'daily' ? 'days' : loan.frequency === 'weekly' ? 'weeks' : 'months'}` : '—'],
               ['Processing Fee', loan.processingFee != null && loan.processingFee > 0 ? fmt(loan.processingFee) : 'None'],
               ['Penalty', loan.penaltyType === 'none' ? 'None' : loan.penaltyType === 'fixed' ? `₹${loan.penaltyValue ?? 0} per EMI` : loan.penaltyType === 'percentage' ? `${loan.penaltyValue ?? 0}% of EMI` : `₹${loan.penaltyValue ?? 0}/day`],

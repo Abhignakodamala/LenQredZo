@@ -148,18 +148,18 @@ const [guarantors, setGuarantors] = useState<Guarantor[]>([{ ...emptyGuarantor }
 
   const getTenureInMonths = (t: number, freq: string) => {
     if (freq === 'daily') return t / 30;
-    if (freq === 'weekly') return (t * 12) / 52;
+    if (freq === 'weekly') return t / 4; // 4 weeks = 1 month (finance standard)
     if (freq === 'yearly') return t * 12;
-    return t; // monthly
+    return t; // monthly or lumpsum (in months)
   };
 
   const calcTotalInterest = () => {
     const p = Number(form.amount), r = Number(form.interestRate), t = Number(form.tenure);
     if (!p || !r || !t) return 0;
     const tMonths = getTenureInMonths(t, form.frequency);
-    if (form.interestType === 'flat') return Math.round(p * (r / 100) * tMonths);
+    if (form.frequency === 'lumpsum' || form.interestType === 'flat') return Math.round(p * (r / 100) * tMonths);
     const pr = form.frequency === 'daily' ? (r / 100) / 30 :
-               form.frequency === 'weekly' ? ((r / 100) * 12) / 52 :
+               form.frequency === 'weekly' ? (r / 100) / 4 :
                form.frequency === 'yearly' ? (r / 100) * 12 :
                r / 100;
     const emi = pr === 0 ? p / t : (p * pr * Math.pow(1 + pr, t)) / (Math.pow(1 + pr, t) - 1);
@@ -184,12 +184,16 @@ const [guarantors, setGuarantors] = useState<Guarantor[]>([{ ...emptyGuarantor }
     const p = Number(form.amount), r = Number(form.interestRate), t = Number(form.tenure);
     if (!p || !r || !t) return 0;
     const tMonths = getTenureInMonths(t, form.frequency);
+    if (form.frequency === 'lumpsum') {
+      const totalInterest = p * (r / 100) * tMonths;
+      return form.deductUpfront ? Math.round(p) : Math.round(p + totalInterest);
+    }
     if (form.interestType === 'flat') {
       const totalInterest = p * (r / 100) * tMonths;
       return form.deductUpfront ? Math.round(p / t) : Math.round((p + totalInterest) / t);
     }
     const pr = form.frequency === 'daily' ? (r / 100) / 30 :
-               form.frequency === 'weekly' ? ((r / 100) * 12) / 52 :
+               form.frequency === 'weekly' ? (r / 100) / 4 :
                form.frequency === 'yearly' ? (r / 100) * 12 :
                r / 100;
     if (form.deductUpfront) return Math.round(p / t);
@@ -259,13 +263,14 @@ const [guarantors, setGuarantors] = useState<Guarantor[]>([{ ...emptyGuarantor }
   const disbursed = calcDisbursed();
   const showPreview = p > 0 && Number(form.interestRate) > 0 && Number(form.tenure) > 0;
 
+  const totalRepayablePreview = form.frequency === 'lumpsum' ? emi : emi * Number(form.tenure);
   const previewItems: SummaryItem[] = [
     { label: 'Loan Amount', value: fmt(p) },
     { label: 'Processing Fee', value: pf > 0 ? `- ${fmt(pf)}` : 'None', color: pf > 0 ? '#dc2626' : '#16a34a' },
     { label: 'Interest Deducted', value: form.deductUpfront ? `- ${fmt(calcTotalInterest())}` : 'On EMI', color: form.deductUpfront ? '#dc2626' : '#6b7280' },
     { label: 'Customer Receives', value: fmt(Math.max(0, disbursed)), color: '#16a34a', bold: true },
-    { label: 'EMI Amount', value: fmt(emi), bold: true },
-    { label: 'Total Repayable', value: fmt(emi * Number(form.tenure)) },
+    { label: form.frequency === 'lumpsum' ? 'Lump-Sum Due (At Maturity)' : 'EMI Amount', value: fmt(emi), bold: true },
+    { label: 'Total Repayable', value: fmt(totalRepayablePreview) },
     { label: 'Total Interest', value: fmt(calcTotalInterest()) },
     { label: 'Late Penalty', value: form.penaltyType === 'none' ? 'None' : form.penaltyType === 'fixed' ? `${form.penaltyValue} per EMI` : form.penaltyType === 'percentage' ? `${form.penaltyValue}% of EMI` : `${form.penaltyValue}/day` },
   ];
@@ -492,12 +497,59 @@ const [guarantors, setGuarantors] = useState<Guarantor[]>([{ ...emptyGuarantor }
                 </div>
               </div>
 
+              <div style={{ gridColumn: '1 / -1', marginBottom: '4px' }}>
+                <label style={lbl}>Loan Scheme / Product Category (TBD / STBD / CD)</label>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px' }}>
+                  {[
+                    {
+                      id: 'TBD',
+                      title: '⚡ TBD (Daily / Weekly)',
+                      desc: 'Short-cycle daily (30d=1mo) or weekly (4w=1mo) collection',
+                      active: form.frequency === 'daily' || form.frequency === 'weekly',
+                      onClick: () => setForm({ ...form, frequency: 'daily', interestType: 'flat', tenure: form.tenure || '100', interestRate: form.interestRate || '3', deductUpfront: true })
+                    },
+                    {
+                      id: 'STBD',
+                      title: '📅 STBD (Monthly EMI)',
+                      desc: 'Fixed monthly installment (e.g. ₹1L @ 3%/mo = ₹13,000)',
+                      active: form.frequency === 'monthly' || form.frequency === 'yearly',
+                      onClick: () => setForm({ ...form, frequency: 'monthly', interestType: 'flat', tenure: '10', interestRate: form.interestRate || '3', deductUpfront: false })
+                    },
+                    {
+                      id: 'CD',
+                      title: '💰 CD (Lump-Sum / Bullet)',
+                      desc: 'Zero monthly EMI · Full Principal + Interest paid at maturity',
+                      active: form.frequency === 'lumpsum',
+                      onClick: () => setForm({ ...form, frequency: 'lumpsum', interestType: 'flat', tenure: form.tenure || '6', interestRate: form.interestRate || '3', deductUpfront: false })
+                    }
+                  ].map((scheme) => (
+                    <button
+                      key={scheme.id}
+                      type="button"
+                      onClick={scheme.onClick}
+                      style={{
+                        textAlign: 'left',
+                        padding: '10px 12px',
+                        borderRadius: '10px',
+                        border: scheme.active ? '2px solid #1e40af' : '1px solid #d1d5db',
+                        background: scheme.active ? '#eff6ff' : '#ffffff',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <div style={{ fontSize: '13px', fontWeight: 700, color: scheme.active ? '#1e40af' : '#111827' }}>{scheme.title}</div>
+                      <div style={{ fontSize: '11px', color: '#6b7280', marginTop: '2px', lineHeight: 1.35 }}>{scheme.desc}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
                 <div>
                   <label style={lbl}>Repayment Frequency</label>
                   <select value={form.frequency} onChange={e => setForm({ ...form, frequency: e.target.value })} style={inp}>
-                  <option value="daily">Daily</option>
-                  <option value="weekly">Weekly</option>
-                  <option value="monthly">Monthly</option>
+                  <option value="daily">Daily (TBD)</option>
+                  <option value="weekly">Weekly (TBD - 4 wks = 1 mo)</option>
+                  <option value="monthly">Monthly EMI (STBD)</option>
+                  <option value="lumpsum">Lump-Sum / Bullet at Maturity (CD)</option>
                   <option value="yearly">Yearly</option>
                 </select>
               </div>

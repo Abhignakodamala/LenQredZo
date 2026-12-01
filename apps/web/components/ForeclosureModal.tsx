@@ -13,21 +13,72 @@ export default function ForeclosureModal({ loan, onClose, onSuccess }: Foreclosu
   const [error, setError] = useState('');
 
   // Unpaid calculations
-  const unpaidEmis = (loan?.emis || []).filter((e: any) => e.status !== 'paid');
+  const allEmis = loan?.emis || [];
+  const unpaidEmis = allEmis.filter((e: any) => e.status !== 'paid');
   const unpaidEmiTotal = unpaidEmis.reduce((s: number, e: any) => s + (e.amount - (e.paidAmount || 0)), 0);
   const unpaidPenaltyTotal = unpaidEmis.reduce((s: number, e: any) => s + (e.penaltyPaid ? 0 : (e.penalty || 0)), 0);
 
+  // Early Closure Interest Rebate / Refund Calculations
+  const totalScheduled = allEmis.reduce((s: number, e: any) => s + Number(e.amount || 0), 0);
+  const upfrontInterest = loan?.deductUpfront
+    ? Math.max(0, Number(loan.amount || 0) - Number(loan.disbursedAmount ?? loan.amount) - Number(loan.processingFee || 0))
+    : 0;
+  const totalInterestPaidOrScheduled = loan?.deductUpfront
+    ? upfrontInterest
+    : Math.max(0, totalScheduled - Number(loan?.amount || 0));
+
+  const startDt = new Date(loan?.disbursedAt || loan?.createdAt || Date.now());
+  const sortedEmis = [...allEmis].sort((a: any, b: any) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
+  const fallbackDays = (loan?.tenure || 1) * (loan?.frequency === 'daily' ? 1 : loan?.frequency === 'weekly' ? 7 : 30);
+  const maturityDt = sortedEmis.length > 0
+    ? new Date(sortedEmis[sortedEmis.length - 1].dueDate)
+    : new Date(startDt.getTime() + fallbackDays * 86400000);
+
+  const todayDt = new Date();
+  const totalLoanDays = Math.max(1, Math.round((maturityDt.getTime() - startDt.getTime()) / 86400000));
+  const unusedDays = Math.max(0, Math.ceil((maturityDt.getTime() - todayDt.getTime()) / 86400000));
+  const perDayInterest = totalInterestPaidOrScheduled / totalLoanDays;
+  const fullUnusedInterest = Math.round(perDayInterest * unusedDays);
+
+  const [rebateMode, setRebateMode] = useState<'unused_days' | 'flat_percent'>('unused_days');
+  const [rebatePercent, setRebatePercent] = useState<string>(unusedDays > 0 ? '100' : '0');
+
+  const computeRebate = (mode: 'unused_days' | 'flat_percent', pctStr: string) => {
+    const pct = Math.max(0, Math.min(100, Number(pctStr) || 0));
+    if (mode === 'unused_days') {
+      return Math.round((fullUnusedInterest * pct) / 100);
+    }
+    return Math.round((totalInterestPaidOrScheduled * pct) / 100);
+  };
+
   // Settlement Form State
-  const [discount, setDiscount] = useState<string>('0');
+  const [discount, setDiscount] = useState<string>(String(unusedDays > 0 ? fullUnusedInterest : 0));
   const [charges, setCharges] = useState<string>('0');
   const [method, setMethod] = useState<string>('cash');
   const [reference, setReference] = useState<string>('');
-  const [remarks, setRemarks] = useState<string>('Pre-closure lump sum settlement');
+  const [remarks, setRemarks] = useState<string>(
+    unpaidEmis.length === 0 ? 'Early payoff interest rebate refund' : 'Pre-closure lump sum settlement'
+  );
+
+  const handleRebateModeChange = (mode: 'unused_days' | 'flat_percent') => {
+    setRebateMode(mode);
+    const defaultPct = mode === 'unused_days' ? (unusedDays > 0 ? '100' : '0') : '20';
+    setRebatePercent(defaultPct);
+    setDiscount(String(computeRebate(mode, defaultPct)));
+  };
+
+  const handleRebatePercentChange = (pctStr: string) => {
+    setRebatePercent(pctStr);
+    setDiscount(String(computeRebate(rebateMode, pctStr)));
+  };
 
   const discountNum = Number(discount) || 0;
   const chargesNum = Number(charges) || 0;
 
-  const calculatedSettlement = Math.max(0, Math.round(unpaidEmiTotal + unpaidPenaltyTotal + chargesNum - discountNum));
+  const netBalanceAfterRebate = Math.round(unpaidEmiTotal + unpaidPenaltyTotal + chargesNum - discountNum);
+  const isRefundToCustomer = netBalanceAfterRebate < 0;
+  const refundToBorrower = isRefundToCustomer ? Math.abs(netBalanceAfterRebate) : 0;
+  const calculatedSettlement = Math.max(0, netBalanceAfterRebate);
   const [customAmount, setCustomAmount] = useState<string>('');
 
   const finalSettlementAmount = customAmount !== '' ? Number(customAmount) : calculatedSettlement;
@@ -61,6 +112,9 @@ export default function ForeclosureModal({ loan, onClose, onSuccess }: Foreclosu
           settlementAmount: finalSettlementAmount,
           discount: discountNum,
           charges: chargesNum,
+          rebatePercent: Number(rebatePercent) || 0,
+          unusedDays,
+          refundToBorrower,
           method,
           reference: reference.trim(),
           remarks: remarks.trim()
@@ -173,11 +227,102 @@ export default function ForeclosureModal({ loan, onClose, onSuccess }: Foreclosu
               </div>
             </div>
 
+            {/* Early Closure Interest Rebate / Refund Engine */}
+            {totalInterestPaidOrScheduled > 0 && (
+              <div style={{
+                background: '#eff6ff',
+                border: '1px solid #bfdbfe',
+                borderRadius: '10px',
+                padding: '14px 16px'
+              }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                  <div>
+                    <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#1e3a8a' }}>
+                      🎁 Early Closure Interest Rebate / Refund Calculator
+                    </div>
+                    <div style={{ fontSize: '11px', color: '#1d4ed8', marginTop: '2px' }}>
+                      Total Interest: <strong>{fmt(totalInterestPaidOrScheduled)}</strong> · {totalLoanDays} days ({fmt(Math.round(perDayInterest))}/day) · Unused: <strong>{unusedDays} days</strong>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: '4px', background: '#dbeafe', padding: '3px', borderRadius: '8px' }}>
+                    <button
+                      type="button"
+                      onClick={() => handleRebateModeChange('unused_days')}
+                      style={{
+                        padding: '4px 8px',
+                        borderRadius: '6px',
+                        border: 'none',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        background: rebateMode === 'unused_days' ? '#1e40af' : 'transparent',
+                        color: rebateMode === 'unused_days' ? 'white' : '#1e3a8a'
+                      }}
+                    >
+                      Unused Days
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRebateModeChange('flat_percent')}
+                      style={{
+                        padding: '4px 8px',
+                        borderRadius: '6px',
+                        border: 'none',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        background: rebateMode === 'flat_percent' ? '#1e40af' : 'transparent',
+                        color: rebateMode === 'flat_percent' ? 'white' : '#1e3a8a'
+                      }}
+                    >
+                      X% of Interest
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr', gap: '10px', alignItems: 'center' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: '#1e3a8a', marginBottom: '3px' }}>
+                      {rebateMode === 'unused_days' ? '% of Unused Interest to Return' : '% Rebate on Total Interest'}
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="1"
+                      value={rebatePercent}
+                      onChange={(e) => handleRebatePercentChange(e.target.value)}
+                      style={{
+                        width: '100%',
+                        padding: '6px 10px',
+                        borderRadius: '6px',
+                        border: '1px solid #93c5fd',
+                        fontSize: '13px',
+                        fontWeight: 700,
+                        boxSizing: 'border-box'
+                      }}
+                    />
+                  </div>
+                  <div style={{ background: 'white', padding: '8px 12px', borderRadius: '8px', border: '1px solid #dbeafe', fontSize: '11.5px', color: '#334155' }}>
+                    {rebateMode === 'unused_days' ? (
+                      <>
+                        Formula: <strong>{fmt(Math.round(perDayInterest))}/day × {unusedDays} days</strong> = {fmt(fullUnusedInterest)} × {rebatePercent || 0}% = <strong style={{ color: '#15803d' }}>{fmt(discountNum)}</strong>
+                      </>
+                    ) : (
+                      <>
+                        Formula: <strong>{fmt(totalInterestPaidOrScheduled)} × {rebatePercent || 0}%</strong> = <strong style={{ color: '#15803d' }}>{fmt(discountNum)}</strong>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Pre-closure Adjustments */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
               <div>
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', color: '#374151', marginBottom: '4px' }}>
-                  Interest Rebate / Discount (₹)
+                  Interest Rebate / Refund (₹)
                 </label>
                 <input
                   type="number"
@@ -190,10 +335,11 @@ export default function ForeclosureModal({ loan, onClose, onSuccess }: Foreclosu
                     padding: '8px 12px',
                     borderRadius: '6px',
                     border: '1px solid #d1d5db',
-                    fontSize: '13px'
+                    fontSize: '13px',
+                    boxSizing: 'border-box'
                   }}
                 />
-                <span style={{ fontSize: '11px', color: '#64748b' }}>Waives unaccrued future interest</span>
+                <span style={{ fontSize: '11px', color: '#64748b' }}>Auto-computed or manually adjustable</span>
               </div>
               <div>
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', color: '#374151', marginBottom: '4px' }}>
@@ -210,17 +356,18 @@ export default function ForeclosureModal({ loan, onClose, onSuccess }: Foreclosu
                     padding: '8px 12px',
                     borderRadius: '6px',
                     border: '1px solid #d1d5db',
-                    fontSize: '13px'
+                    fontSize: '13px',
+                    boxSizing: 'border-box'
                   }}
                 />
                 <span style={{ fontSize: '11px', color: '#64748b' }}>Lender early-closure fee</span>
               </div>
             </div>
 
-            {/* Final Settlement Amount Highlight */}
+            {/* Final Settlement or Customer Refund Highlight */}
             <div style={{
-              background: '#ecfdf5',
-              border: '2px solid #10b981',
+              background: isRefundToCustomer ? '#fef3c7' : '#ecfdf5',
+              border: `2px solid ${isRefundToCustomer ? '#f59e0b' : '#10b981'}`,
               borderRadius: '10px',
               padding: '14px 18px',
               display: 'flex',
@@ -228,16 +375,20 @@ export default function ForeclosureModal({ loan, onClose, onSuccess }: Foreclosu
               alignItems: 'center'
             }}>
               <div>
-                <span style={{ fontSize: '12px', fontWeight: 700, color: '#065f46', textTransform: 'uppercase' }}>
-                  Final Settlement Amount to Collect
+                <span style={{ fontSize: '12px', fontWeight: 700, color: isRefundToCustomer ? '#92400e' : '#065f46', textTransform: 'uppercase' }}>
+                  {isRefundToCustomer
+                    ? '💸 Interest Rebate Refund Payable to Borrower'
+                    : 'Final Settlement Amount to Collect'}
                 </span>
-                <p style={{ margin: '2px 0 0', fontSize: '11px', color: '#047857' }}>
-                  Includes all remaining balance minus rebate
+                <p style={{ margin: '2px 0 0', fontSize: '11px', color: isRefundToCustomer ? '#b45309' : '#047857' }}>
+                  {isRefundToCustomer
+                    ? 'All dues cleared! Return this interest rebate amount to customer.'
+                    : 'Includes all remaining balance minus interest rebate'}
                 </p>
               </div>
               <div style={{ textAlign: 'right' }}>
-                <span style={{ fontSize: '22px', fontWeight: 800, color: '#065f46' }}>
-                  {fmt(finalSettlementAmount)}
+                <span style={{ fontSize: '22px', fontWeight: 800, color: isRefundToCustomer ? '#92400e' : '#065f46' }}>
+                  {isRefundToCustomer ? fmt(refundToBorrower) : fmt(finalSettlementAmount)}
                 </span>
               </div>
             </div>
@@ -365,7 +516,11 @@ export default function ForeclosureModal({ loan, onClose, onSuccess }: Foreclosu
                 gap: '6px'
               }}
             >
-              {submitting ? 'Settling...' : `✓ Settle ${fmt(finalSettlementAmount)} & Close Loan`}
+              {submitting
+                ? 'Settling...'
+                : isRefundToCustomer
+                  ? `💸 Return ${fmt(refundToBorrower)} Rebate & Close`
+                  : `✓ Settle ${fmt(finalSettlementAmount)} & Close Loan`}
             </button>
           </div>
         </form>
