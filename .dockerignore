@@ -1,0 +1,19 @@
+# Never bake local secrets, environments, or dev artifacts into Docker images
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+node_modules
+npm-debug.log*
+.turbo
+.next
+dist
+venv
+.venv
+__pycache__
+*.py[cod]
+*.log
+apps/api/uploads
+*.pptx
+scratch

@@ -7,9 +7,9 @@ services:
     container_name: lenqredzo_postgres
     restart: always
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: lenqredzo_db_secure_pass!
-      POSTGRES_DB: lenqredzo
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in runtime environment or secret manager}
+      POSTGRES_DB: ${POSTGRES_DB:-lenqredzo}
     volumes:
       - pgdata:/var/lib/postgresql/data
     ports:
@@ -33,14 +33,15 @@ services:
     environment:
       PORT: 5000
       NODE_ENV: production
-      DATABASE_URL: postgresql://postgres:lenqredzo_db_secure_pass!@postgres:5432/lenqredzo
-      JWT_SECRET: ${JWT_SECRET:-694ace5232e8316c61fc0186b7b51c23c7f0c8be86277eb7092d47e0be8199a8e19174a8dd9563a3b4eb4a171ee60274}
-      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-410355c9abcb5b96e3b35eac831b968c8a8564650726911873cc91f90a164f3f}
-      SIGNUP_ACCESS_CODE: ${SIGNUP_ACCESS_CODE:-FINSMART@789}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-lenqredzo}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in runtime environment or secret manager}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Set ENCRYPTION_KEY in runtime environment or secret manager}
+      SIGNUP_ACCESS_CODE: ${SIGNUP_ACCESS_CODE:?Set SIGNUP_ACCESS_CODE in runtime environment or secret manager}
       AI_SERVICE_URL: http://ai-service:8000
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
-      PLATFORM_OWNER_EMAIL: ${PLATFORM_OWNER_EMAIL:-abhignakodamala742@gmail.com}
-      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-834188366603-voe0e2ebsug8j2pbmu1tcnp4750mmrsr.apps.googleusercontent.com}
+      PLATFORM_OWNER_EMAIL: ${PLATFORM_OWNER_EMAIL:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GMAIL_USER: ${GMAIL_USER:-}
       GMAIL_PASS: ${GMAIL_PASS:-}
       RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
@@ -72,6 +73,8 @@ services:
     restart: always
     environment:
       PORT: 8000
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
 
   # 5. Nginx Reverse Proxy
   nginx:

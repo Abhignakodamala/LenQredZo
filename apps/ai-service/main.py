@@ -55,6 +55,13 @@ DISCLAIMER = (
 
 app = FastAPI(title="LenQredZo AI Analysis Service", version="1.0.0")
 
+@app.on_event("startup")
+def validate_startup_env():
+    if not INTERNAL_API_KEY:
+        print("[ENV WARNING] INTERNAL_API_KEY is not set. /analyze will fail closed until configured.")
+    if not GEMINI_API_KEY:
+        print("[ENV WARNING] GEMINI_API_KEY is not set. /analyze will return 503 until configured.")
+
 # No browser origins are allowed — all calls must come server-to-server from the Node API.
 app.add_middleware(
     CORSMiddleware,

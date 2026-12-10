@@ -1,8 +1,10 @@
 import dotenv from 'dotenv';
-import path from 'path';dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
-// Locally, load the root .env file. On Railway, env vars are injected directly, so this is just a no-op fallback.
+import path from 'path';
+// Locally, load the root .env file. In production, secrets are injected at runtime by the host/secret manager.
 dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
-dotenv.config(); // also load any platform-provided env (Railway)
+dotenv.config();
+import { validateEnv } from './utils/env';
+validateEnv();
 import express from 'express';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
