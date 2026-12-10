@@ -18,6 +18,7 @@ import LogFieldVisitModal from '@/components/LogFieldVisitModal';
 import LoanRestructureModal from '@/components/LoanRestructureModal';
 import RestructureAddendumModal from '@/components/RestructureAddendumModal';
 import PreDebitNotificationModal from '@/components/PreDebitNotificationModal';
+import LoanLedgerModal from '@/components/LoanLedgerModal';
 
 type LoanDetail = {
   id: number;
@@ -78,6 +79,7 @@ export default function LoanDetailPage() {
   const [showSanctionLetter, setShowSanctionLetter] = useState(false);
   const [showNocModal, setShowNocModal] = useState(false);
   const [showForeclosureModal, setShowForeclosureModal] = useState(false);
+  const [showLedgerModal, setShowLedgerModal] = useState(false);
   const [showDisburseModal, setShowDisburseModal] = useState(false);
   const [showVoucherModal, setShowVoucherModal] = useState(false);
   const [activeVoucher, setActiveVoucher] = useState<any>(null);
@@ -566,6 +568,29 @@ export default function LoanDetailPage() {
                 ⚖️ {loan.latestLegalNotice ? 'Legal Notice (Issued)' : 'Legal Notice (Sec 138/25)'}
               </button>
             )}
+
+            {/* Digital Account Ledger Book button */}
+            <button
+              onClick={() => setShowLedgerModal(true)}
+              style={{
+                height: '36px',
+                background: '#ffffff',
+                color: '#1e3a8a',
+                border: '1px solid #bfdbfe',
+                borderRadius: '8px',
+                padding: '0 14px',
+                cursor: 'pointer',
+                fontSize: '13px',
+                fontWeight: 600,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                whiteSpace: 'nowrap',
+                boxShadow: '0 1px 2px rgba(0,0,0,0.04)'
+              }}
+            >
+              📒 Ledger Book
+            </button>
 
             {/* Foreclose / Early Rebate button */}
             {(loan.status !== 'completed' || loan.deductUpfront) && (
@@ -1762,6 +1787,14 @@ export default function LoanDetailPage() {
           setShowForeclosureModal(false);
           setShowNocModal(true);
         }}
+      />
+    )}
+
+    {/* Physical Book Style Loan Account Ledger */}
+    {showLedgerModal && (
+      <LoanLedgerModal
+        loan={loan}
+        onClose={() => setShowLedgerModal(false)}
       />
     )}
 

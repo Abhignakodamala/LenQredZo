@@ -124,6 +124,7 @@ export const createLoan = async (req: any, res: Response) => {
       processingFee = 0, processingFeeType = 'percentage',
       penaltyType = 'none', penaltyValue = 0,
       roundEmi = false,
+      collectFirstInstallment = false,
       guarantors = []
     } = req.body;
 
@@ -157,7 +158,7 @@ export const createLoan = async (req: any, res: Response) => {
     });
 
     const startDate = new Date();
-    const emis = [];
+    const emis: any[] = [];
     if (frequency === 'lumpsum') {
       // CD (Lump-Sum / Bullet): single due on maturity date (after `tenure` months)
       emis.push({
@@ -172,14 +173,44 @@ export const createLoan = async (req: any, res: Response) => {
       for (let i = 1; i <= tenure; i++) {
         const isLast = i === tenure;
         const thisAmount = isLast ? (totalRepayable - roundedEmi * (tenure - 1)) : roundedEmi;
-        emis.push({ loanId: loan.id, amount: thisAmount, dueDate: getNextDueDate(startDate, i, frequency), status: 'pending' });
+        const offset = collectFirstInstallment ? i - 1 : i;
+        const isFirstPaid = collectFirstInstallment && i === 1;
+        emis.push({
+          loanId: loan.id,
+          amount: thisAmount,
+          dueDate: getNextDueDate(startDate, offset, frequency),
+          status: isFirstPaid ? 'paid' : 'pending',
+          paidAmount: isFirstPaid ? thisAmount : 0
+        });
       }
     } else {
       for (let i = 1; i <= tenure; i++) {
-        emis.push({ loanId: loan.id, amount: emiAmount, dueDate: getNextDueDate(startDate, i, frequency), status: 'pending' });
+        const offset = collectFirstInstallment ? i - 1 : i;
+        const isFirstPaid = collectFirstInstallment && i === 1;
+        emis.push({
+          loanId: loan.id,
+          amount: emiAmount,
+          dueDate: getNextDueDate(startDate, offset, frequency),
+          status: isFirstPaid ? 'paid' : 'pending',
+          paidAmount: isFirstPaid ? emiAmount : 0
+        });
       }
     }
     await prisma.eMI.createMany({ data: emis });
+
+    if (collectFirstInstallment && frequency !== 'lumpsum' && emis.length > 0) {
+      await prisma.payment.create({
+        data: {
+          loanId: loan.id,
+          amount: Math.round(emis[0].amount),
+          method: 'cash',
+          reference: `DAY0-EMI-LN${1000 + loan.id}`,
+          verified: true,
+          status: 'completed',
+          paidAt: startDate
+        }
+      });
+    }
 
     // Save guarantors — Aadhaar/PAN encrypted at rest
     await prisma.guarantor.createMany({

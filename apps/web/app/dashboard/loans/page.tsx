@@ -56,6 +56,7 @@ type LoanForm = {
   penaltyType: string;
   penaltyValue: string;
   roundEmi: boolean;
+  collectFirstInstallment: boolean;
 };
 
 type SummaryItem = {
@@ -107,7 +108,7 @@ export default function LoansPage() {
     interestRate: '3', interestType: 'flat',
     frequency: 'monthly', tenure: '', deductUpfront: false,
     hasProcessingFee: false, processingFee: '', processingFeeType: 'percentage',
-    penaltyType: 'none', penaltyValue: '', roundEmi: false
+    penaltyType: 'none', penaltyValue: '', roundEmi: false, collectFirstInstallment: false
   };
   const [form, setForm] = useState<LoanForm>(emptyForm);
   const emptyGuarantor: Guarantor = {
@@ -232,6 +233,8 @@ const [guarantors, setGuarantors] = useState<Guarantor[]>([{ ...emptyGuarantor }
           processingFeeType: form.processingFeeType,
           penaltyType: form.penaltyType,
           penaltyValue: Number(form.penaltyValue) || 0,
+          roundEmi: form.roundEmi,
+          collectFirstInstallment: form.collectFirstInstallment,
           guarantors: validGuarantors
         })
       });
@@ -610,6 +613,16 @@ const [guarantors, setGuarantors] = useState<Guarantor[]>([{ ...emptyGuarantor }
 
                 <div style={{ gridColumn: '1 / -1' }}>
                   <label style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', padding: '12px', background: '#f9fafb', borderRadius: '8px', border: '1px solid #e5e7eb' }}>
+                    <input type="checkbox" checked={form.collectFirstInstallment} onChange={e => setForm({ ...form, collectFirstInstallment: e.target.checked })} style={{ width: '16px', height: '16px', cursor: 'pointer' }} />
+                    <div>
+                      <p style={{ margin: 0, fontSize: '14px', fontWeight: '600' }}>Collect 1st Installment on Loan Date (Day-0)</p>
+                      <p style={{ margin: 0, fontSize: '12px', color: '#6b7280' }}>Marks 1st EMI as collected on today&apos;s loan sanction date (matches physical ledger)</p>
+                    </div>
+                  </label>
+                </div>
+
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', padding: '12px', background: '#f9fafb', borderRadius: '8px', border: '1px solid #e5e7eb' }}>
                     <input type="checkbox" checked={form.roundEmi} onChange={e => setForm({ ...form, roundEmi: e.target.checked })} style={{ width: '16px', height: '16px', cursor: 'pointer' }} />
                     <div>
                       <p style={{ margin: 0, fontSize: '14px', fontWeight: '600' }}>Round EMI to clean ₹ amount</p>
@@ -678,13 +691,17 @@ const [guarantors, setGuarantors] = useState<Guarantor[]>([{ ...emptyGuarantor }
                 <input placeholder="Full name as per ID" value={g.name} onChange={e => updateGuarantor(idx, 'name', e.target.value)} style={inp} />
               </div>
               <div>
-                <label style={lbl}>Relationship to Applicant <span style={{ color: '#ef4444' }}> </span></label>
+                <label style={lbl}>Surity Category / Relationship <span style={{ color: '#ef4444' }}> </span></label>
                 <select value={g.relationship} onChange={e => updateGuarantor(idx, 'relationship', e.target.value)} style={inp}>
-                  <option value="">— Select —</option>
+                  <option value="">— Select Surity Category —</option>
+                  <option value="Self Partner">Self Partner</option>
+                  <option value="Govt Employee">Govt Employee</option>
+                  <option value="Partner">Partner</option>
+                  <option value="Cheque Holder">Cheque Holder</option>
+                  <option value="Private Servant">Private Servant</option>
                   <option value="Parent">Parent</option>
                   <option value="Spouse">Spouse</option>
                   <option value="Sibling">Sibling</option>
-                  <option value="Business Partner">Business Partner</option>
                   <option value="Other">Other</option>
                 </select>
               </div>
