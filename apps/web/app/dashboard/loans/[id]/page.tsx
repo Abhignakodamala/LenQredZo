@@ -102,6 +102,7 @@ export default function LoanDetailPage() {
   const [cName, setCName] = useState('');
   const [cStatus, setCStatus] = useState<'not_used' | 'used'>('not_used');
   const [savingC, setSavingC] = useState(false);
+  const [cError, setCError] = useState('');
   const [guarantorForm, setGuarantorForm] = useState({
     name: '',
     relationship: 'Family / Relative',
@@ -1314,6 +1315,7 @@ export default function LoanDetailPage() {
                               if (isActive) {
                                 setCFormOpen(null);
                               } else {
+                                setCError('');
                                 setCNumber(entry.number);
                                 setCName(entry.name);
                                 setCStatus(entry.status);
@@ -1357,6 +1359,7 @@ export default function LoanDetailPage() {
                     if (cFormOpen === 'add') {
                       setCFormOpen(null);
                     } else {
+                      setCError('');
                       setCNumber('');
                       setCName(loan.customer?.name || '');
                       setCStatus('not_used');
@@ -1380,6 +1383,11 @@ export default function LoanDetailPage() {
 
               {cFormOpen !== null && (
                 <div style={{ background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '10px', padding: '14px' }}>
+                  {cError && (
+                    <div style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', fontSize: '12px', padding: '6px 10px', borderRadius: '6px', marginBottom: '10px' }}>
+                      ⚠️ {cError}
+                    </div>
+                  )}
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
                     <span style={{ fontSize: '12px', fontWeight: 800, color: '#1e40af' }}>
                       {cFormOpen === 'add' ? `C${(loan.cEntries?.length || 0) + 1}` : `C${cFormOpen + 1}`}
@@ -1477,8 +1485,13 @@ export default function LoanDetailPage() {
 
                     <button
                       type="button"
-                      disabled={savingC || !cNumber.trim() || !cName.trim()}
+                      disabled={savingC}
                       onClick={async () => {
+                        setCError('');
+                        if (!cNumber.trim() || !cName.trim()) {
+                          setCError('Please enter both Number and Name.');
+                          return;
+                        }
                         const existing = loan.cEntries || [];
                         const nextEntry = {
                           code: cFormOpen === 'add' ? `C${existing.length + 1}` : `C${cFormOpen + 1}`,
@@ -1500,11 +1513,20 @@ export default function LoanDetailPage() {
                             },
                             body: JSON.stringify({ cEntries: updated })
                           });
-                          const data = await res.json();
-                          if (res.ok && data.success) {
-                            setLoan({ ...loan, cEntries: data.cEntries });
-                            setCFormOpen(null); // Close form immediately after confirm!
+                          let data: any = null;
+                          try {
+                            data = await res.json();
+                          } catch {
+                            data = null;
                           }
+                          if (!res.ok || !data?.success) {
+                            setCError(data?.message || `Failed to save (HTTP ${res.status}). Make sure backend API is restarted.`);
+                            return;
+                          }
+                          setLoan({ ...loan, cEntries: data.cEntries });
+                          setCFormOpen(null); // Close form immediately after confirm!
+                        } catch (err: any) {
+                          setCError(err?.message || 'Cannot reach backend server on port 5000.');
                         } finally {
                           setSavingC(false);
                         }
@@ -1513,11 +1535,12 @@ export default function LoanDetailPage() {
                         padding: '6px 16px',
                         borderRadius: '6px',
                         border: 'none',
-                        background: (!cNumber.trim() || !cName.trim()) ? '#94a3b8' : '#1e40af',
+                        background: '#1e40af',
                         color: 'white',
                         fontSize: '12px',
                         fontWeight: 700,
-                        cursor: (!cNumber.trim() || !cName.trim()) ? 'not-allowed' : 'pointer'
+                        cursor: savingC ? 'not-allowed' : 'pointer',
+                        opacity: savingC ? 0.7 : 1
                       }}
                     >
                       {savingC ? 'Saving...' : 'Confirm'}
