@@ -257,6 +257,20 @@ const [guarantors, setGuarantors] = useState<Guarantor[]>([{ ...emptyGuarantor }
   };
 
   const fmt = (n: number) => '\u20B9' + Number(n || 0).toLocaleString('en-IN');
+  const numberToWordsINR = (num: number): string => {
+    if (!num || isNaN(num) || num <= 0) return '';
+    const a = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+    const b = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+    const convert = (n: number): string => {
+      if (n < 20) return a[n];
+      if (n < 100) return b[Math.floor(n / 10)] + (n % 10 !== 0 ? ' ' + a[n % 10] : '');
+      if (n < 1000) return a[Math.floor(n / 100)] + ' Hundred' + (n % 100 !== 0 ? ' and ' + convert(n % 100) : '');
+      if (n < 100000) return convert(Math.floor(n / 1000)) + ' Thousand' + (n % 1000 !== 0 ? ' ' + convert(n % 1000) : '');
+      if (n < 10000000) return convert(Math.floor(n / 100000)) + ' Lakh' + (n % 100000 !== 0 ? ' ' + convert(n % 100000) : '');
+      return convert(Math.floor(n / 10000000)) + ' Crore' + (n % 10000000 !== 0 ? ' ' + convert(n % 10000000) : '');
+    };
+    return convert(Math.floor(num)) + ' Rupees Only';
+  };
   const inp: CSSProperties = { width: '100%', padding: '8px 12px', border: '1px solid #d1d5db', borderRadius: '8px', fontSize: '14px', boxSizing: 'border-box' };
   const lbl: CSSProperties = { display: 'block', fontSize: '13px', fontWeight: 500, marginBottom: '4px', color: '#374151' };
 
@@ -446,24 +460,61 @@ const [guarantors, setGuarantors] = useState<Guarantor[]>([{ ...emptyGuarantor }
               </div>
 
               <div style={{ gridColumn: '1 / -1' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                  <label style={lbl}>Loan Amount</label>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px', gap: '12px', flexWrap: 'wrap' }}>
+                  <div>
+                    <label style={lbl}>Loan Amount</label>
+                    {Number(form.amount) > 0 && (
+                      <div style={{ fontSize: '12px', fontWeight: 700, color: '#1e40af', background: '#eff6ff', border: '1px solid #bfdbfe', padding: '3px 10px', borderRadius: '6px', display: 'inline-block', marginTop: '2px' }}>
+                        {fmt(Number(form.amount))} — {numberToWordsINR(Number(form.amount))}
+                      </div>
+                    )}
+                  </div>
                   <input
                     type="number"
                     value={form.amount}
                     onChange={e => setForm({ ...form, amount: e.target.value })}
                     placeholder="100000"
-                    style={{ width: '140px', padding: '6px 10px', border: '1px solid #d1d5db', borderRadius: '8px', fontSize: '14px', fontWeight: '700', textAlign: 'right' as CSSProperties['textAlign'] }}
+                    style={{ width: '160px', padding: '6px 10px', border: '1px solid #d1d5db', borderRadius: '8px', fontSize: '14px', fontWeight: '700', textAlign: 'right' as CSSProperties['textAlign'] }}
                   />
                 </div>
                 <input
                   type="range" min={1000} max={10000000} step={1000}
                   value={form.amount || 1000}
                   onChange={e => setForm({ ...form, amount: e.target.value })}
-                  style={{ width: '100%', accentColor: '#1e40af' }}
+                  style={{ width: '100%', accentColor: '#1e40af', marginTop: '6px' }}
                 />
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: '#9ca3af' }}>
-                    <span>₹1K</span><span>₹1Cr</span>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px', color: '#9ca3af', marginTop: '2px' }}>
+                    <span>₹1K</span>
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                      {[
+                        { label: '₹50K', val: '50000' },
+                        { label: '₹1L', val: '100000' },
+                        { label: '₹5L', val: '500000' },
+                        { label: '₹10L', val: '1000000' },
+                        { label: '₹25L', val: '2500000' },
+                        { label: '₹50L', val: '5000000' },
+                        { label: '₹1Cr', val: '10000000' }
+                      ].map((preset) => (
+                        <button
+                          key={preset.val}
+                          type="button"
+                          onClick={() => setForm({ ...form, amount: preset.val })}
+                          style={{
+                            padding: '2px 8px',
+                            borderRadius: '999px',
+                            border: form.amount === preset.val ? '1px solid #1e40af' : '1px solid #d1d5db',
+                            background: form.amount === preset.val ? '#dbeafe' : '#f8fafc',
+                            color: form.amount === preset.val ? '#1e40af' : '#475569',
+                            fontSize: '11px',
+                            fontWeight: 600,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                    <span>₹1Cr</span>
                   </div>
                 </div>
 
