@@ -103,6 +103,7 @@ export default function LoanDetailPage() {
   const [cStatus, setCStatus] = useState<'not_used' | 'used'>('not_used');
   const [savingC, setSavingC] = useState(false);
   const [cError, setCError] = useState('');
+  const [cDropdownOpen, setCDropdownOpen] = useState(false);
   const [guarantorForm, setGuarantorForm] = useState({
     name: '',
     relationship: 'Family / Relative',
@@ -1284,71 +1285,94 @@ export default function LoanDetailPage() {
               ))
             )}
 
-            {/* C Section (C1, C2... below Guarantors) */}
-            <div style={{ marginTop: '20px', paddingTop: '16px', borderTop: '1px solid #e5e7eb' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    width: '28px',
-                    height: '28px',
-                    borderRadius: '8px',
-                    background: '#1e40af',
-                    color: 'white',
-                    fontSize: '13px',
-                    fontWeight: 800
-                  }}>
-                    C
-                  </span>
-                  {(loan.cEntries && loan.cEntries.length > 0) && (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                      {loan.cEntries.map((entry, idx) => {
-                        const isActive = cFormOpen === idx;
-                        const isUsed = entry.status === 'used';
-                        return (
-                          <button
-                            key={entry.code + idx}
-                            type="button"
-                            onClick={() => {
-                              if (isActive) {
-                                setCFormOpen(null);
-                              } else {
-                                setCError('');
-                                setCNumber(entry.number);
-                                setCName(entry.name);
-                                setCStatus(entry.status);
-                                setCFormOpen(idx);
-                              }
-                            }}
-                            style={{
-                              padding: '4px 12px',
-                              borderRadius: '999px',
-                              border: isActive
-                                ? '2px solid #1e40af'
-                                : isUsed
-                                  ? '1px solid #fca5a5'
-                                  : '1px solid #86efac',
-                              background: isActive
-                                ? '#dbeafe'
-                                : isUsed
-                                  ? '#fef2f2'
-                                  : '#f0fdf4',
-                              color: isActive
-                                ? '#1e40af'
-                                : isUsed
-                                  ? '#b91c1c'
-                                  : '#15803d',
-                              fontSize: '12px',
-                              fontWeight: 800,
-                              cursor: 'pointer'
-                            }}
-                          >
+            {/* C Section (C -> C1 -> C2... with + and numerical blue-link dropdown) */}
+            <div style={{ marginTop: '20px', paddingTop: '16px', borderTop: '1px solid #e5e7eb', position: 'relative' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
+                <div style={{ position: 'relative', display: 'inline-block' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if ((loan.cEntries?.length || 0) > 0) {
+                        setCDropdownOpen((prev) => !prev);
+                      }
+                    }}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '6px',
+                      minWidth: '48px',
+                      height: '32px',
+                      padding: '0 12px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      backgroundColor: '#1e40af',
+                      color: '#ffffff',
+                      fontSize: '13px',
+                      fontWeight: 800,
+                      cursor: (loan.cEntries?.length || 0) > 0 ? 'pointer' : 'default'
+                    }}
+                  >
+                    <span>{(loan.cEntries?.length || 0) > 0 ? `C${loan.cEntries!.length}` : 'C'}</span>
+                    {(loan.cEntries?.length || 0) > 0 && (
+                      <span style={{ fontSize: '10px', opacity: 0.9 }}>▾</span>
+                    )}
+                  </button>
+
+                  {cDropdownOpen && loan.cEntries && loan.cEntries.length > 0 && (
+                    <div style={{
+                      position: 'absolute',
+                      top: '38px',
+                      left: 0,
+                      minWidth: '150px',
+                      background: '#ffffff',
+                      border: '1px solid #cbd5e1',
+                      borderRadius: '8px',
+                      boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.12)',
+                      padding: '6px 0',
+                      zIndex: 50
+                    }}>
+                      {loan.cEntries.map((entry, idx) => (
+                        <button
+                          key={entry.code + idx}
+                          type="button"
+                          onClick={() => {
+                            setCError('');
+                            setCNumber(entry.number);
+                            setCName(entry.name);
+                            setCStatus(entry.status);
+                            setCFormOpen(idx);
+                            setCDropdownOpen(false);
+                          }}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            width: '100%',
+                            padding: '7px 14px',
+                            border: 'none',
+                            background: cFormOpen === idx ? '#eff6ff' : 'transparent',
+                            cursor: 'pointer',
+                            textAlign: 'left'
+                          }}
+                        >
+                          <span style={{
+                            color: '#2563eb',
+                            textDecoration: 'underline',
+                            fontSize: '13px',
+                            fontWeight: 700
+                          }}>
                             {entry.code}
-                          </button>
-                        );
-                      })}
+                          </span>
+                          <span style={{
+                            fontSize: '10px',
+                            fontWeight: 700,
+                            color: entry.status === 'used' ? '#dc2626' : '#16a34a'
+                          }}>
+                            {entry.status === 'used' ? 'Used' : 'Not Used'}
+                          </span>
+                        </button>
+                      ))}
                     </div>
                   )}
                 </div>
@@ -1356,6 +1380,7 @@ export default function LoanDetailPage() {
                 <button
                   type="button"
                   onClick={() => {
+                    setCDropdownOpen(false);
                     if (cFormOpen === 'add') {
                       setCFormOpen(null);
                     } else {
@@ -1370,11 +1395,15 @@ export default function LoanDetailPage() {
                     background: '#eff6ff',
                     color: '#1e40af',
                     border: '1px solid #bfdbfe',
-                    padding: '5px 12px',
-                    borderRadius: '6px',
-                    fontSize: '13px',
-                    fontWeight: 700,
-                    cursor: 'pointer'
+                    height: '32px',
+                    padding: '0 12px',
+                    borderRadius: '8px',
+                    fontSize: '15px',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center'
                   }}
                 >
                   +
