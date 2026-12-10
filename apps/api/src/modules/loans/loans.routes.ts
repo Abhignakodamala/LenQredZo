@@ -20,7 +20,8 @@ import {
   restructureLoan,
   getLoanRestructuringAddenda,
   getNpaAgeingMatrix,
-  exportCreditBureauData
+  exportCreditBureauData,
+  saveLoanCEntries
 } from './loans.controller';
 import { protect } from '../../middleware/auth';
 import { requirePermission, requireAnyPermission } from '../../utils/permissions';
@@ -42,6 +43,7 @@ router.get('/:id', protect, getLoanById);
 router.post('/cron/accrue-penalties', protect, requirePermission('loan:approve'), triggerMidnightPenaltyJob);
 router.post('/', protect, requirePermission('loan:create'), createLoan);
 router.post('/:id/disburse', protect, requirePermission('loan:approve'), disburseLoan);
+router.post('/:id/c-entries', protect, saveLoanCEntries);
 router.put('/:id', protect, requirePermission('loan:approve'), updateLoanStatus);
 router.post('/:id/foreclose', protect, requirePermission('loan:approve'), forecloseLoan);
 router.post('/:id/restructure', protect, requirePermission('loan:approve'), restructureLoan);

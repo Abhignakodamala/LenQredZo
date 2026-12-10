@@ -63,6 +63,7 @@ type LoanDetail = {
   emis?: Array<{ id: number; dueDate: string; amount: number; status: string; paidAmount?: number; paidAt?: string; penalty?: number; penaltyPaid?: boolean }>;
   payments?: Array<{ id: number; amount: number; method?: string; reference?: string; verified?: boolean; paidAt?: string }>;
   guarantors?: Array<{ id: number; name: string; phone?: string; relationship?: string; aadhar?: string; pan?: string; type?: string; address?: string }>;
+  cEntries?: Array<{ code: string; number: string; name: string; status: 'not_used' | 'used' }>;
 };
 
 type AuthUser = { userId: number; role: string; companyId: number | null; branchId: number | null } | null;
@@ -96,6 +97,11 @@ export default function LoanDetailPage() {
   const [showPreDebitModal, setShowPreDebitModal] = useState(false);
   const [guarantorModalOpen, setGuarantorModalOpen] = useState(false);
   const [savingGuarantor, setSavingGuarantor] = useState(false);
+  const [cFormOpen, setCFormOpen] = useState<'add' | number | null>(null);
+  const [cNumber, setCNumber] = useState('');
+  const [cName, setCName] = useState('');
+  const [cStatus, setCStatus] = useState<'not_used' | 'used'>('not_used');
+  const [savingC, setSavingC] = useState(false);
   const [guarantorForm, setGuarantorForm] = useState({
     name: '',
     relationship: 'Family / Relative',
@@ -1276,6 +1282,250 @@ export default function LoanDetailPage() {
                 </div>
               ))
             )}
+
+            {/* C Section (C1, C2... below Guarantors) */}
+            <div style={{ marginTop: '20px', paddingTop: '16px', borderTop: '1px solid #e5e7eb' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <span style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    width: '28px',
+                    height: '28px',
+                    borderRadius: '8px',
+                    background: '#1e40af',
+                    color: 'white',
+                    fontSize: '13px',
+                    fontWeight: 800
+                  }}>
+                    C
+                  </span>
+                  {(loan.cEntries && loan.cEntries.length > 0) && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                      {loan.cEntries.map((entry, idx) => {
+                        const isActive = cFormOpen === idx;
+                        const isUsed = entry.status === 'used';
+                        return (
+                          <button
+                            key={entry.code + idx}
+                            type="button"
+                            onClick={() => {
+                              if (isActive) {
+                                setCFormOpen(null);
+                              } else {
+                                setCNumber(entry.number);
+                                setCName(entry.name);
+                                setCStatus(entry.status);
+                                setCFormOpen(idx);
+                              }
+                            }}
+                            style={{
+                              padding: '4px 12px',
+                              borderRadius: '999px',
+                              border: isActive
+                                ? '2px solid #1e40af'
+                                : isUsed
+                                  ? '1px solid #fca5a5'
+                                  : '1px solid #86efac',
+                              background: isActive
+                                ? '#dbeafe'
+                                : isUsed
+                                  ? '#fef2f2'
+                                  : '#f0fdf4',
+                              color: isActive
+                                ? '#1e40af'
+                                : isUsed
+                                  ? '#b91c1c'
+                                  : '#15803d',
+                              fontSize: '12px',
+                              fontWeight: 800,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            {entry.code}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (cFormOpen === 'add') {
+                      setCFormOpen(null);
+                    } else {
+                      setCNumber('');
+                      setCName(loan.customer?.name || '');
+                      setCStatus('not_used');
+                      setCFormOpen('add');
+                    }
+                  }}
+                  style={{
+                    background: '#eff6ff',
+                    color: '#1e40af',
+                    border: '1px solid #bfdbfe',
+                    padding: '5px 12px',
+                    borderRadius: '6px',
+                    fontSize: '13px',
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                >
+                  +
+                </button>
+              </div>
+
+              {cFormOpen !== null && (
+                <div style={{ background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '10px', padding: '14px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                    <span style={{ fontSize: '12px', fontWeight: 800, color: '#1e40af' }}>
+                      {cFormOpen === 'add' ? `C${(loan.cEntries?.length || 0) + 1}` : `C${cFormOpen + 1}`}
+                    </span>
+                    {typeof cFormOpen === 'number' && (
+                      <button
+                        type="button"
+                        disabled={savingC}
+                        onClick={async () => {
+                          const updated = (loan.cEntries || []).filter((_, i) => i !== cFormOpen);
+                          setSavingC(true);
+                          try {
+                            const res = await fetch(`${API_URL}/api/loans/${loan.id}/c-entries`, {
+                              method: 'POST',
+                              headers: {
+                                'Content-Type': 'application/json',
+                                Authorization: `Bearer ${localStorage.getItem('token') || ''}`
+                              },
+                              body: JSON.stringify({ cEntries: updated })
+                            });
+                            const data = await res.json();
+                            if (res.ok && data.success) {
+                              setLoan({ ...loan, cEntries: data.cEntries });
+                              setCFormOpen(null);
+                            }
+                          } finally {
+                            setSavingC(false);
+                          }
+                        }}
+                        style={{ background: 'none', border: 'none', color: '#dc2626', fontSize: '11px', fontWeight: 600, cursor: 'pointer' }}
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '10px' }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: '#475569', marginBottom: '4px' }}>Number</label>
+                      <input
+                        type="text"
+                        placeholder="Enter number"
+                        value={cNumber}
+                        onChange={(e) => setCNumber(e.target.value)}
+                        style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: '#475569', marginBottom: '4px' }}>Name</label>
+                      <input
+                        type="text"
+                        placeholder="Customer / Holder name"
+                        value={cName}
+                        onChange={(e) => setCName(e.target.value)}
+                        style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+                      />
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      <button
+                        type="button"
+                        onClick={() => setCStatus('not_used')}
+                        style={{
+                          padding: '5px 12px',
+                          borderRadius: '6px',
+                          border: cStatus === 'not_used' ? '1.5px solid #16a34a' : '1px solid #d1d5db',
+                          background: cStatus === 'not_used' ? '#dcfce7' : 'white',
+                          color: cStatus === 'not_used' ? '#15803d' : '#475569',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        Not Used
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCStatus('used')}
+                        style={{
+                          padding: '5px 12px',
+                          borderRadius: '6px',
+                          border: cStatus === 'used' ? '1.5px solid #dc2626' : '1px solid #d1d5db',
+                          background: cStatus === 'used' ? '#fef2f2' : 'white',
+                          color: cStatus === 'used' ? '#b91c1c' : '#475569',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        Used
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={savingC || !cNumber.trim() || !cName.trim()}
+                      onClick={async () => {
+                        const existing = loan.cEntries || [];
+                        const nextEntry = {
+                          code: cFormOpen === 'add' ? `C${existing.length + 1}` : `C${cFormOpen + 1}`,
+                          number: cNumber.trim(),
+                          name: cName.trim(),
+                          status: cStatus
+                        };
+                        const updated = cFormOpen === 'add'
+                          ? [...existing, nextEntry]
+                          : existing.map((it, i) => (i === cFormOpen ? nextEntry : it));
+
+                        setSavingC(true);
+                        try {
+                          const res = await fetch(`${API_URL}/api/loans/${loan.id}/c-entries`, {
+                            method: 'POST',
+                            headers: {
+                              'Content-Type': 'application/json',
+                              Authorization: `Bearer ${localStorage.getItem('token') || ''}`
+                            },
+                            body: JSON.stringify({ cEntries: updated })
+                          });
+                          const data = await res.json();
+                          if (res.ok && data.success) {
+                            setLoan({ ...loan, cEntries: data.cEntries });
+                            setCFormOpen(null); // Close form immediately after confirm!
+                          }
+                        } finally {
+                          setSavingC(false);
+                        }
+                      }}
+                      style={{
+                        padding: '6px 16px',
+                        borderRadius: '6px',
+                        border: 'none',
+                        background: (!cNumber.trim() || !cName.trim()) ? '#94a3b8' : '#1e40af',
+                        color: 'white',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        cursor: (!cNumber.trim() || !cName.trim()) ? 'not-allowed' : 'pointer'
+                      }}
+                    >
+                      {savingC ? 'Saving...' : 'Confirm'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
 

@@ -344,6 +344,23 @@ export const getLoanById = async (req: any, res: Response) => {
       }
     }
 
+    let cEntries: any[] = [];
+    const cAudit = await prisma.auditLog.findFirst({
+      where: {
+        companyId: loan.companyId || req.user.companyId,
+        entityType: 'Loan',
+        entityId: loan.id,
+        action: 'LOAN_C_ENTRIES_UPDATED'
+      },
+      orderBy: { createdAt: 'desc' }
+    });
+    if (cAudit && cAudit.details) {
+      try {
+        const parsed = JSON.parse(cAudit.details);
+        if (Array.isArray(parsed)) cEntries = parsed;
+      } catch {}
+    }
+
     const safe = {
       ...loan,
       customer: maskCustomer(loan.customer),
@@ -351,11 +368,43 @@ export const getLoanById = async (req: any, res: Response) => {
       disbursalVoucher,
       mandate,
       latestLegalNotice,
-      latestRestructuringAddendum
+      latestRestructuringAddendum,
+      cEntries
     };
     res.json(safe);
   } catch (error) {
     res.status(500).json({ message: 'Server error', error });
+  }
+};
+
+export const saveLoanCEntries = async (req: any, res: Response) => {
+  try {
+    const loanId = Number(req.params.id);
+    const loan = await prisma.loan.findUnique({ where: { id: loanId } });
+    if (!loan || loan.companyId !== req.user.companyId) {
+      return res.status(404).json({ message: 'Loan not found' });
+    }
+
+    const rawEntries = Array.isArray(req.body.cEntries) ? req.body.cEntries : [];
+    const normalized = rawEntries.map((item: any, idx: number) => ({
+      code: `C${idx + 1}`,
+      number: String(item.number || '').trim(),
+      name: String(item.name || '').trim(),
+      status: item.status === 'used' ? 'used' : 'not_used'
+    }));
+
+    await logAudit({
+      req,
+      action: 'LOAN_C_ENTRIES_UPDATED',
+      entityType: 'Loan',
+      entityId: loanId,
+      details: JSON.stringify(normalized)
+    });
+
+    res.json({ success: true, cEntries: normalized });
+  } catch (error: any) {
+    console.error('Save C entries error:', error);
+    res.status(500).json({ message: error.message || 'Failed to save C entries' });
   }
 };
 
