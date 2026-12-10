@@ -748,7 +748,6 @@ const [guarantors, setGuarantors] = useState<Guarantor[]>([{ ...emptyGuarantor }
                   <option value="Self Partner">Self Partner</option>
                   <option value="Govt Employee">Govt Employee</option>
                   <option value="Partner">Partner</option>
-                  <option value="Cheque Holder">Cheque Holder</option>
                   <option value="Private Servant">Private Servant</option>
                   <option value="Parent">Parent</option>
                   <option value="Spouse">Spouse</option>
