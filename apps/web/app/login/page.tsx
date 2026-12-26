@@ -210,7 +210,8 @@ export default function LoginPage() {
   const GREEN = '#22c55e';
 
   const inp: React.CSSProperties = {
-    width: '100%', padding: '12px 14px', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px',
+    width: '100%', paddingTop: '12px', paddingBottom: '12px', paddingLeft: '14px', paddingRight: '14px',
+    border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px',
     fontSize: '14px', outline: 'none', boxSizing: 'border-box', background: '#f8fafc', color: '#0f172a'
   };
   const lbl: React.CSSProperties = { display: 'block', fontSize: '13px', fontWeight: 600, color: '#ffffff', marginBottom: '6px' };
