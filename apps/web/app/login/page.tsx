@@ -122,7 +122,7 @@ export default function LoginPage() {
       callback: handleGoogleCredential,
     });
     google.accounts.id.renderButton(googleBtnRef.current, {
-      theme: 'outline', size: 'large', width: 340, text: 'continue_with', shape: 'rectangular',
+      theme: 'outline', size: 'large', width: 380, text: 'continue_with', shape: 'rectangular',
     });
   }, [gsiLoaded, handleGoogleCredential]);
 
@@ -210,13 +210,14 @@ export default function LoginPage() {
   const GREEN = '#22c55e';
 
   const inp: React.CSSProperties = {
-    width: '100%', padding: '11px 12px', border: 'none', borderRadius: '8px',
-    fontSize: '14px', outline: 'none', boxSizing: 'border-box', background: '#eef2ff', color: '#111827'
+    width: '100%', padding: '12px 14px', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px',
+    fontSize: '14px', outline: 'none', boxSizing: 'border-box', background: '#f8fafc', color: '#0f172a'
   };
-  const lbl: React.CSSProperties = { display: 'block', fontSize: '13px', fontWeight: 600, color: 'rgba(255,255,255,0.9)', marginBottom: '6px' };
+  const lbl: React.CSSProperties = { display: 'block', fontSize: '13px', fontWeight: 600, color: '#ffffff', marginBottom: '6px' };
   const btn = (color = ACCENT): React.CSSProperties => ({
-    width: '100%', padding: '12px', background: color, color: 'white', border: 'none', borderRadius: '8px',
-    fontSize: '14px', fontWeight: 600, cursor: loading ? 'default' : 'pointer', opacity: loading ? 0.7 : 1
+    width: '100%', padding: '13px 16px', background: color, color: 'white', border: 'none', borderRadius: '10px',
+    fontSize: '14.5px', fontWeight: 700, cursor: loading ? 'default' : 'pointer', opacity: loading ? 0.7 : 1,
+    boxShadow: '0 4px 14px rgba(15, 23, 42, 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px'
   });
   const btnWhite = (disabled = false): React.CSSProperties => ({
     width: '100%', padding: '12px', background: 'white', color: '#111827', border: 'none', borderRadius: '8px',
@@ -444,19 +445,19 @@ export default function LoginPage() {
           <LeftPanel />
           <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '40px' }}>
             <div style={{ width: '100%', maxWidth: '380px' }}>
-              <div style={{ marginBottom: '22px' }}>
-                <h1 style={{ fontSize: '24px', fontWeight: 700, color: 'white', margin: '0 0 6px' }}>Welcome back</h1>
-                <p style={{ color: 'rgba(255,255,255,0.8)', fontSize: '13.5px', margin: 0 }}>Sign in to your LenQredzo account</p>
+              <div style={{ marginBottom: '24px' }}>
+                <h1 style={{ fontSize: '26px', fontWeight: 800, color: 'white', margin: '0 0 6px', letterSpacing: '-0.01em' }}>Welcome back</h1>
+                <p style={{ color: 'rgba(255,255,255,0.88)', fontSize: '14px', margin: 0 }}>Sign in to your LenQredzo account</p>
               </div>
 
               {/* ── Option 1: Continue with Google ── */}
-              <div ref={googleBtnRef} style={{ display: 'flex', justifyContent: 'center', minHeight: '44px', marginBottom: '16px' }} />
-              {googleLoading && <p style={{ textAlign: 'center', fontSize: '13px', color: 'rgba(255,255,255,0.8)', marginBottom: '10px' }}>Signing in with Google...</p>}
+              <div ref={googleBtnRef} style={{ width: '100%', display: 'flex', justifyContent: 'center', minHeight: '44px', marginBottom: '18px', overflow: 'hidden', borderRadius: '8px' }} />
+              {googleLoading && <p style={{ textAlign: 'center', fontSize: '13px', color: 'rgba(255,255,255,0.9)', marginBottom: '10px' }}>Signing in with Google...</p>}
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', margin: '6px 0 20px' }}>
-                <div style={{ flex: 1, height: '1px', background: 'rgba(255,255,255,0.25)' }} />
-                <span style={{ fontSize: '11.5px', color: 'rgba(255,255,255,0.6)', whiteSpace: 'nowrap' }}>or continue with email</span>
-                <div style={{ flex: 1, height: '1px', background: 'rgba(255,255,255,0.25)' }} />
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', margin: '6px 0 20px' }}>
+                <div style={{ flex: 1, height: '1px', background: 'rgba(255,255,255,0.28)' }} />
+                <span style={{ fontSize: '12px', color: 'rgba(255,255,255,0.8)', whiteSpace: 'nowrap', fontWeight: 500 }}>or continue with email</span>
+                <div style={{ flex: 1, height: '1px', background: 'rgba(255,255,255,0.28)' }} />
               </div>
 
               {error && <div style={{ background: 'rgba(255,255,255,0.9)', border: '1px solid #fecaca', color: '#dc2626', padding: '10px 12px', borderRadius: '8px', fontSize: '13px', marginBottom: '16px' }}>{error}</div>}
@@ -505,19 +506,20 @@ export default function LoginPage() {
                 </div>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '10px 0 20px' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', color: 'rgba(255,255,255,0.8)', cursor: 'pointer' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '12px 0 22px' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', color: 'rgba(255,255,255,0.92)', cursor: 'pointer', fontWeight: 500 }}>
                   <input
                     type="checkbox"
                     checked={rememberMe}
                     onChange={e => handleRememberMeChange(e.target.checked)}
+                    style={{ width: '15px', height: '15px', accentColor: ACCENT, cursor: 'pointer' }}
                   />
                   Remember me
                 </label>
                 <button
                   type="button"
                   onClick={() => { setForgotStep('send'); clearMessages(); }}
-                  style={{ background: 'none', border: 'none', color: '#bfdbfe', fontSize: '13px', cursor: 'pointer', fontWeight: 500 }}
+                  style={{ background: 'none', border: 'none', color: '#ffffff', fontSize: '13px', cursor: 'pointer', fontWeight: 600, textDecoration: 'underline', padding: 0 }}
                 >
                   Forgot password?
                 </button>
@@ -533,21 +535,24 @@ export default function LoginPage() {
               </button>
 
               <div style={{
-                marginTop: '16px',
-                padding: '10px 12px',
-                borderRadius: '8px',
-                background: 'rgba(255, 255, 255, 0.08)',
-                border: '1px solid rgba(255, 255, 255, 0.15)',
+                marginTop: '18px',
+                padding: '12px 14px',
+                borderRadius: '10px',
+                background: 'rgba(255, 255, 255, 0.1)',
+                border: '1px solid rgba(255, 255, 255, 0.22)',
                 fontSize: '12px',
-                color: 'rgba(255, 255, 255, 0.75)',
-                lineHeight: 1.4,
+                color: 'rgba(255, 255, 255, 0.9)',
+                lineHeight: 1.5,
                 textAlign: 'center'
               }}>
                 📷 <strong>Mandatory Attendance Step:</strong> Every sign-in requires a quick webcam attendance photo capture before dashboard access.
               </div>
 
-              <p style={{ textAlign: 'center', fontSize: '13px', color: 'rgba(255,255,255,0.8)', marginTop: '22px', marginBottom: 0 }}>
-                Not registered yet? <a href="/register" style={{ color: '#bfdbfe', fontWeight: 600, textDecoration: 'none' }}>Create an account</a>
+              <p style={{ textAlign: 'center', fontSize: '13.5px', color: 'rgba(255,255,255,0.9)', marginTop: '22px', marginBottom: 0 }}>
+                Not registered yet?{' '}
+                <a href="/register" style={{ color: '#ffffff', fontWeight: 700, textDecoration: 'underline', marginLeft: '4px' }}>
+                  Create an account
+                </a>
               </p>
             </div>
           </div>
