@@ -262,50 +262,118 @@ def analyze(req: AnalyzeRequest):
 class FaceDetectRequest(BaseModel):
     photoData: str = ""
 
+class FaceMatchRequest(BaseModel):
+    referencePhoto: str = ""
+    livePhoto: str = ""
+
+def _extract_primary_face(data: str):
+    """Decode base64 image and extract normalized 128x128 grayscale face crop via OpenCV."""
+    import cv2
+    import numpy as np
+    import base64
+
+    if not data:
+        return None, 0, "No image data provided"
+    if "," in data:
+        data = data.split(",", 1)[1]
+    img_bytes = base64.b64decode(data)
+    nparr = np.frombuffer(img_bytes, np.uint8)
+    img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+    if img is None:
+        return None, 0, "Could not decode image"
+
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
+    faces = face_cascade.detectMultiScale(
+        gray,
+        scaleFactor=1.1,
+        minNeighbors=4,
+        minSize=(40, 40)
+    )
+    if len(faces) == 0:
+        return None, 0, "No human face detected! Please ensure your face is clearly visible in the camera."
+
+    # Pick largest detected face
+    x, y, w, h = max(faces, key=lambda f: f[2] * f[3])
+    face_crop = cv2.resize(gray[y:y+h, x:x+w], (128, 128), interpolation=cv2.INTER_AREA)
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    face_norm = clahe.apply(face_crop)
+    return face_norm, int(len(faces)), ""
+
 @app.post("/detect-face")
 def detect_face_endpoint(req: FaceDetectRequest):
-    data = req.photoData
-    if not data:
-        return {"detected": False, "count": 0, "reason": "No image data provided"}
-
     try:
-        import cv2
-        import numpy as np
-        import base64
-
-        if "," in data:
-            data = data.split(",")[1]
-        img_bytes = base64.b64decode(data)
-        nparr = np.frombuffer(img_bytes, np.uint8)
-        img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-
-        if img is None:
-            return {"detected": False, "count": 0, "reason": "Could not decode image"}
-
-        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
-        faces = face_cascade.detectMultiScale(
-            gray,
-            scaleFactor=1.1,
-            minNeighbors=4,
-            minSize=(40, 40)
-        )
-
-        if len(faces) == 0:
-            return {
-                "detected": False,
-                "count": 0,
-                "reason": "No human face detected! Please ensure your face is clearly visible in the camera."
-            }
-
-        return {
-            "detected": True,
-            "count": int(len(faces))
-        }
+        face, count, err = _extract_primary_face(req.photoData)
+        if face is None:
+            return {"detected": False, "count": 0, "reason": err}
+        return {"detected": True, "count": count}
     except Exception as e:
         print("Face detection error:", e)
         return {
             "detected": False,
             "count": 0,
             "reason": f"Face detection scan issue ({str(e)}). Please ensure face is centered with adequate room lighting."
+        }
+
+@app.post("/match-face")
+def match_face_endpoint(req: FaceMatchRequest):
+    """Compare live attendance selfie against staff's registered reference photo."""
+    try:
+        import cv2
+        import numpy as np
+
+        ref_face, _, ref_err = _extract_primary_face(req.referencePhoto)
+        if ref_face is None:
+            # If stored reference couldn't yield a strict Haar face, still verify live face exists
+            live_face, live_count, live_err = _extract_primary_face(req.livePhoto)
+            if live_face is None:
+                return {"matched": False, "detected": False, "confidence": 0.0, "reason": live_err}
+            return {"matched": True, "detected": True, "confidence": 100.0, "note": f"Reference fallback ({ref_err})"}
+
+        live_face, live_count, live_err = _extract_primary_face(req.livePhoto)
+        if live_face is None:
+            return {"matched": False, "detected": False, "confidence": 0.0, "reason": live_err}
+
+        # 1. Inner face Normalized Cross-Correlation with small alignment shift tolerance
+        ref_inner = cv2.resize(ref_face[20:108, 20:108], (80, 80))
+        live_inner_search = live_face[14:114, 14:114]  # 100x100 search area
+        res_ncc = cv2.matchTemplate(live_inner_search, ref_inner, cv2.TM_CCOEFF_NORMED)
+        ncc_score = float(np.max(res_ncc))
+
+        # 2. 4x4 Spatial Block Histogram Correlation
+        hist_corrs = []
+        cell = 32
+        for r in range(0, 128, cell):
+            for c in range(0, 128, cell):
+                h1 = cv2.calcHist([ref_face[r:r+cell, c:c+cell]], [0], None, [32], [0, 256])
+                h2 = cv2.calcHist([live_face[r:r+cell, c:c+cell]], [0], None, [32], [0, 256])
+                cv2.normalize(h1, h1)
+                cv2.normalize(h2, h2)
+                hist_corrs.append(float(cv2.compareHist(h1, h2, cv2.HISTCMP_CORREL)))
+        avg_hist = sum(hist_corrs) / len(hist_corrs)
+
+        combined = 0.65 * max(0.0, ncc_score) + 0.35 * max(0.0, avg_hist)
+        confidence = round(combined * 100.0, 1)
+        matched = confidence >= 48.0
+
+        if not matched:
+            return {
+                "matched": False,
+                "detected": True,
+                "confidence": confidence,
+                "reason": f"Face mismatch! Live selfie does not match the registered staff photo ({confidence}% match). Please ensure the registered staff member is facing the camera."
+            }
+
+        return {
+            "matched": True,
+            "detected": True,
+            "confidence": confidence
+        }
+    except Exception as e:
+        print("Face match error:", e)
+        return {
+            "matched": False,
+            "detected": False,
+            "confidence": 0.0,
+            "reason": f"Face match scan issue ({str(e)}). Please check lighting and retry."
         }

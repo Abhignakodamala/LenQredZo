@@ -33,6 +33,11 @@ export default function LoginPage() {
   const [pendingToken, setPendingToken] = useState('');
   const [pendingUser, setPendingUser] = useState<any>(null);
 
+  // First-time Google Sign-In OTP step
+  const [googleOtpEmail, setGoogleOtpEmail] = useState('');
+  const [googleOtpCode, setGoogleOtpCode] = useState('');
+  const [googleDevOtp, setGoogleDevOtp] = useState<string | null>(null);
+
   const clearMessages = () => { setError(''); setSuccess(''); };
 
   useEffect(() => {
@@ -103,7 +108,14 @@ export default function LoginPage() {
       });
       const data = await res.json();
       if (res.ok) {
-        initiateMandatoryPhotoCapture(data.token, data.user);
+        if (data.requiresOtp) {
+          setGoogleOtpEmail(data.email || '');
+          setGoogleOtpCode('');
+          setGoogleDevOtp(data.devOtp || null);
+          setSuccess(data.message || 'First-time Google sign-in detected. Enter the 6-digit OTP sent to your email.');
+        } else {
+          initiateMandatoryPhotoCapture(data.token, data.user);
+        }
       } else {
         setError(data.message || 'Google sign-in failed');
       }
@@ -112,6 +124,33 @@ export default function LoginPage() {
     }
     setGoogleLoading(false);
   }, [initiateMandatoryPhotoCapture]);
+
+  const handleVerifyGoogleOtp = async () => {
+    if (!googleOtpCode.trim()) {
+      setError('Please enter the 6-digit OTP sent to your email.');
+      return;
+    }
+    setLoading(true); clearMessages();
+    try {
+      const res = await fetch(`${API_URL}/api/auth/google/verify-otp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: googleOtpEmail, code: googleOtpCode.trim() })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setGoogleOtpEmail('');
+        setGoogleOtpCode('');
+        setGoogleDevOtp(null);
+        initiateMandatoryPhotoCapture(data.token, data.user);
+      } else {
+        setError(data.message || 'Invalid or expired OTP code.');
+      }
+    } catch {
+      setError('Server not reachable.');
+    }
+    setLoading(false);
+  };
 
   useEffect(() => {
     if (!gsiLoaded || !googleBtnRef.current) return;
@@ -337,6 +376,73 @@ export default function LoginPage() {
       ))}
     </div>
   );
+
+  // ── First-Time Google Login OTP Verification Screen ─────────────────────
+  if (googleOtpEmail) {
+    return (
+      <div style={pageWrap}>
+        <div className="login-card-wrap" style={cardWrap}>
+          <LeftPanel />
+          <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '40px' }}>
+            <div style={{ width: '100%', maxWidth: '380px' }}>
+              <div style={{ marginBottom: '22px' }}>
+                <span style={{ display: 'inline-block', background: 'rgba(255,255,255,0.16)', color: '#ffffff', fontSize: '11px', fontWeight: 700, padding: '4px 10px', borderRadius: '999px', marginBottom: '10px' }}>
+                  FIRST-TIME GOOGLE SIGN-IN
+                </span>
+                <h2 style={{ fontSize: '24px', fontWeight: 700, color: 'white', margin: '0 0 6px' }}>Verify Email OTP</h2>
+                <p style={{ fontSize: '13.5px', color: 'rgba(255,255,255,0.85)', margin: 0 }}>
+                  One-time security check for <strong>{googleOtpEmail}</strong>. Future Google logins will skip this step.
+                </p>
+              </div>
+
+              {error && <div style={{ background: 'rgba(255,255,255,0.9)', border: '1px solid #fecaca', color: '#dc2626', padding: '10px 12px', borderRadius: '8px', fontSize: '13px', marginBottom: '16px' }}>{error}</div>}
+              {success && <div style={{ background: 'rgba(255,255,255,0.9)', border: '1px solid #86efac', color: '#16a34a', padding: '10px 12px', borderRadius: '8px', fontSize: '13px', marginBottom: '16px' }}>{success}</div>}
+
+              <div style={{ marginBottom: '16px' }}>
+                <label style={lbl}>6-Digit Email OTP</label>
+                <input
+                  value={googleOtpCode}
+                  onChange={e => setGoogleOtpCode(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter' && !loading) handleVerifyGoogleOtp(); }}
+                  placeholder="Enter OTP"
+                  maxLength={6}
+                  autoFocus
+                  style={{ ...inp, textAlign: 'center', fontSize: '22px', letterSpacing: '6px', fontWeight: 700 }}
+                />
+                {googleDevOtp && !googleOtpCode && (
+                  <div style={{ textAlign: 'right', marginTop: '6px' }}>
+                    <button
+                      type="button"
+                      onClick={() => setGoogleOtpCode(googleDevOtp)}
+                      style={{
+                        background: 'none', border: 'none', color: '#ffffff',
+                        fontSize: '12px', fontWeight: 600, cursor: 'pointer',
+                        textDecoration: 'underline', padding: 0
+                      }}
+                    >
+                      ⚡ Auto-fill OTP (Dev helper)
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <button type="button" onClick={handleVerifyGoogleOtp} disabled={loading} style={btn()}>
+                {loading ? 'Verifying...' : '✓ Verify & Continue to Face Scan'}
+              </button>
+              <button
+                type="button"
+                onClick={() => { setGoogleOtpEmail(''); setGoogleOtpCode(''); setGoogleDevOtp(null); clearMessages(); }}
+                style={{ ...btnWhite(), marginTop: '10px' }}
+              >
+                Back to Login
+              </button>
+            </div>
+          </div>
+        </div>
+        <FeatureStrip />
+      </div>
+    );
+  }
 
   // ── Forgot Password Screen ──────────────────────────────────────────────
   if (forgotStep !== 'idle') {

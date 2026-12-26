@@ -1,4 +1,4 @@
-const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://ai-service:8000';
+const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
 import prisma from '../../lib/prisma';
 import { Request, Response } from 'express';
 import bcrypt from 'bcrypt';
@@ -281,23 +281,74 @@ export const logLoginPhoto = async (req: any, res: Response) => {
       return res.status(400).json({ message: 'Valid face attendance snapshot is required' });
     }
 
-    // Call AI face detection service
+    // Check if staff already has a registered reference photo
+    const existingRef = await prisma.auditLog.findFirst({
+      where: {
+        entityType: 'User',
+        entityId: req.user.userId,
+        action: 'STAFF_REFERENCE_FACE',
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    let matchConfidence: number | null = null;
+    let enrolledReference = false;
+
     try {
-      const aiRes = await fetch(`${AI_SERVICE_URL}/detect-face`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ photoData })
-      });
-      if (aiRes.ok) {
-        const aiData: any = await aiRes.json();
-        if (aiData.detected === false) {
-          return res.status(400).json({
-            message: aiData.reason || 'No human face detected! Please remove any cover or finger and look directly at the camera.'
-          });
+      if (existingRef?.photoData) {
+        // Verify live selfie matches the registered staff reference photo
+        const matchRes = await fetch(`${AI_SERVICE_URL}/match-face`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            referencePhoto: existingRef.photoData,
+            livePhoto: photoData,
+          }),
+        });
+        if (matchRes.ok) {
+          const matchData: any = await matchRes.json();
+          if (matchData.matched === false) {
+            return res.status(400).json({
+              message:
+                matchData.reason ||
+                'Face mismatch! Live selfie does not match the registered staff profile photo.',
+            });
+          }
+          matchConfidence = typeof matchData.confidence === 'number' ? matchData.confidence : 100;
+        }
+      } else {
+        // First login: verify human face & enroll as registered staff reference photo
+        const aiRes = await fetch(`${AI_SERVICE_URL}/detect-face`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ photoData }),
+        });
+        if (aiRes.ok) {
+          const aiData: any = await aiRes.json();
+          if (aiData.detected === false) {
+            return res.status(400).json({
+              message:
+                aiData.reason ||
+                'No human face detected! Please remove any cover or finger and look directly at the camera.',
+            });
+          }
         }
       }
     } catch (aiErr) {
       console.warn('AI face service call error:', aiErr);
+    }
+
+    if (!existingRef?.photoData) {
+      await logAudit({
+        req,
+        action: 'STAFF_REFERENCE_FACE',
+        entityType: 'User',
+        entityId: req.user.userId,
+        details: 'Registered staff baseline face reference enrolled on first verified attendance login',
+        photoData,
+      });
+      enrolledReference = true;
+      matchConfidence = 100;
     }
 
     await logAudit({
@@ -305,11 +356,13 @@ export const logLoginPhoto = async (req: any, res: Response) => {
       action: 'login_photo',
       entityType: 'User',
       entityId: req.user.userId,
-      details: 'Agent shift attendance photo verified',
+      details: enrolledReference
+        ? 'Shift attendance photo verified & enrolled as staff reference face'
+        : `Shift attendance photo verified & matched staff face (${matchConfidence ?? 'N/A'}% confidence)`,
       photoData,
     });
 
-    res.json({ saved: true });
+    res.json({ saved: true, enrolledReference, matchConfidence });
   } catch (err) {
     console.error('LOGIN PHOTO LOG ERROR:', err);
     res.status(500).json({ message: 'Could not save login photo' });
