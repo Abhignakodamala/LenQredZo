@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams, useRouter} from 'next/navigation';
 import Sidebar from '@/components/Sidebar';
 import { getAuthUser } from '@/lib/authUser';
@@ -104,6 +104,18 @@ export default function LoanDetailPage() {
   const [savingC, setSavingC] = useState(false);
   const [cError, setCError] = useState('');
   const [cDropdownOpen, setCDropdownOpen] = useState(false);
+  const cSectionRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (cSectionRef.current && !cSectionRef.current.contains(e.target as Node)) {
+        setCDropdownOpen(false);
+        setCFormOpen(null);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
   const [guarantorForm, setGuarantorForm] = useState({
     name: '',
     relationship: 'Family / Relative',
@@ -1286,7 +1298,7 @@ export default function LoanDetailPage() {
             )}
 
             {/* C Section (C -> C1 -> C2... with + and numerical blue-link dropdown) */}
-            <div style={{ marginTop: '20px', paddingTop: '16px', borderTop: '1px solid #e5e7eb', position: 'relative' }}>
+            <div ref={cSectionRef} style={{ marginTop: '20px', paddingTop: '16px', borderTop: '1px solid #e5e7eb', position: 'relative' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
                 <div style={{ position: 'relative', display: 'inline-block' }}>
                   <button
