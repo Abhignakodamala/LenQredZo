@@ -3,7 +3,7 @@ import { Response } from 'express';
 
 
 const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
-const AI_SERVICE_KEY = process.env.AI_SERVICE_KEY || '';
+const AI_SERVICE_KEY = process.env.AI_SERVICE_KEY || process.env.INTERNAL_API_KEY || '';
 
 export const analyzePortfolio = async (req: any, res: Response) => {
   try {

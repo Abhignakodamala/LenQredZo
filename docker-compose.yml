@@ -38,7 +38,8 @@ services:
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Set ENCRYPTION_KEY in runtime environment or secret manager}
       SIGNUP_ACCESS_CODE: ${SIGNUP_ACCESS_CODE:?Set SIGNUP_ACCESS_CODE in runtime environment or secret manager}
       AI_SERVICE_URL: http://ai-service:8000
-      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-${AI_SERVICE_KEY:-}}
+      AI_SERVICE_KEY: ${AI_SERVICE_KEY:-${INTERNAL_API_KEY:-}}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       PLATFORM_OWNER_EMAIL: ${PLATFORM_OWNER_EMAIL:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
@@ -74,7 +75,11 @@ services:
     environment:
       PORT: 8000
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
+      GOOGLE_GENAI_USE_VERTEXAI: ${GOOGLE_GENAI_USE_VERTEXAI:-false}
+      GCP_PROJECT: ${GCP_PROJECT:-}
+      GCP_LOCATION: ${GCP_LOCATION:-asia-south1}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-${AI_SERVICE_KEY:-}}
+      AI_SERVICE_KEY: ${AI_SERVICE_KEY:-${INTERNAL_API_KEY:-}}
 
   # 5. Nginx Reverse Proxy
   nginx:

@@ -13,6 +13,7 @@ directly and run up Gemini usage. The Gemini API key itself stays server-side.
 """
 
 import os
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Header, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -39,9 +40,15 @@ def contains_pii(text: str):
         return "what looks like a phone number"
     return None
 
+def sanitize_text_for_ui(text: str) -> str:
+    """Strip markdown emphasis wrappers (**bold**, __underline__) for clean plain-text UI display."""
+    if not text:
+        return ""
+    return re.sub(r'(\*\*|__)(.*?)\1', r'\2', text)
+
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
-INTERNAL_API_KEY = os.getenv("INTERNAL_API_KEY", "")
+INTERNAL_API_KEY = os.getenv("INTERNAL_API_KEY") or os.getenv("AI_SERVICE_KEY", "")
 USE_VERTEX_AI = os.getenv("GOOGLE_GENAI_USE_VERTEXAI", "false").lower() == "true"
 GCP_PROJECT = os.getenv("GCP_PROJECT", "")
 GCP_LOCATION = os.getenv("GCP_LOCATION", "asia-south1")
@@ -56,17 +63,18 @@ DISCLAIMER = (
 
 
 
-app = FastAPI(title="LenQredZo AI Analysis Service", version="1.0.0")
-
-@app.on_event("startup")
-def validate_startup_env():
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
     if not INTERNAL_API_KEY:
-        print("[ENV WARNING] INTERNAL_API_KEY is not set. /analyze will fail closed until configured.")
+        print("[ENV WARNING] INTERNAL_API_KEY / AI_SERVICE_KEY is not set. /analyze will fail closed until configured.")
     if USE_VERTEX_AI:
         if not GCP_PROJECT:
             print("[ENV WARNING] GOOGLE_GENAI_USE_VERTEXAI=true but GCP_PROJECT is not set.")
     elif not GEMINI_API_KEY:
-        print("[ENV WARNING] GEMINI_API_KEY is not set. /analyze will return 503 until configured.")
+        print("[ENV WARNING] GEMINI_API_KEY is not set. /analyze will return 500 until configured.")
+    yield
+
+app = FastAPI(title="LenQredZo AI Analysis Service", version="1.0.0", lifespan=lifespan)
 
 # No browser origins are allowed — all calls must come server-to-server from the Node API.
 app.add_middleware(

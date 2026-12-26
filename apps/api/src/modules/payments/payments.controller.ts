@@ -7,7 +7,7 @@ import { decrypt } from '../../utils/encryption';
 import { logAudit } from '../../utils/audit';
 
 const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
-const AI_SERVICE_KEY = process.env.AI_SERVICE_KEY || '';
+const AI_SERVICE_KEY = process.env.AI_SERVICE_KEY || process.env.INTERNAL_API_KEY || '';
 
 async function getCompanyRazorpay(companyId: number) {
   const razorpaySettings = await prisma.razorpaySettings.findUnique({

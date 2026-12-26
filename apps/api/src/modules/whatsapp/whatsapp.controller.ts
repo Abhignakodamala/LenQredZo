@@ -4,7 +4,7 @@ import { decrypt, encrypt } from '../../utils/encryption';
 import { customerScope } from '../../utils/scoping';
 
 const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
-const AI_SERVICE_KEY = process.env.AI_SERVICE_KEY || '';
+const AI_SERVICE_KEY = process.env.AI_SERVICE_KEY || process.env.INTERNAL_API_KEY || '';
 const ADMIN_ROLES = ['owner', 'admin', 'Super Admin'];
 
 function canManage(req: any): boolean {

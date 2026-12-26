@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
-INTERNAL_KEY = os.getenv("AI_SERVICE_KEY", "")
+INTERNAL_KEY = os.getenv("AI_SERVICE_KEY") or os.getenv("INTERNAL_API_KEY", "")
 
 
 class MessageRequest(BaseModel):

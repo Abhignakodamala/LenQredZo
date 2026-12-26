@@ -32,8 +32,8 @@ export function validateEnv(): void {
     else warnings.push(msg);
   }
 
-  if (isProd && !process.env.INTERNAL_API_KEY) {
-    warnings.push('INTERNAL_API_KEY is not set; calls to ai-service /analyze will be rejected.');
+  if (isProd && !(process.env.INTERNAL_API_KEY || process.env.AI_SERVICE_KEY)) {
+    warnings.push('INTERNAL_API_KEY / AI_SERVICE_KEY is not set; calls to ai-service will be rejected.');
   }
 
   if (warnings.length > 0) {
