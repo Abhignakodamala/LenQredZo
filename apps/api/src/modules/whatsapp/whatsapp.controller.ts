@@ -1,7 +1,23 @@
+import crypto from 'crypto';
 import { Response } from 'express';
 import prisma from '../../lib/prisma';
 import { decrypt, encrypt } from '../../utils/encryption';
 import { customerScope } from '../../utils/scoping';
+
+function normalizeIndianWhatsAppPhone(phone: string): string {
+  const digits = String(phone || '').replace(/\D/g, '');
+  return digits.length >= 10 ? '91' + digits.slice(-10) : digits;
+}
+
+function verifyMetaWebhookSignature(payload: string | Buffer, secret: string, signatureHeader?: string): boolean {
+  if (!secret || !signatureHeader || !signatureHeader.startsWith('sha256=')) return false;
+  const receivedHex = signatureHeader.slice('sha256='.length).trim();
+  const expectedHex = crypto.createHmac('sha256', secret).update(payload).digest('hex');
+  const expectedBuf = Buffer.from(expectedHex, 'utf8');
+  const receivedBuf = Buffer.from(receivedHex, 'utf8');
+  if (expectedBuf.length !== receivedBuf.length) return false;
+  return crypto.timingSafeEqual(expectedBuf, receivedBuf);
+}
 
 const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
 const AI_SERVICE_KEY = process.env.AI_SERVICE_KEY || process.env.INTERNAL_API_KEY || '';
@@ -88,8 +104,7 @@ async function callAiService(body: Record<string, any>) {
   }
 
   // 2. Direct Meta Cloud API fallback
-  const cleanPhone = String(body.customer_phone).replace(/\D/g, '');
-  const to = cleanPhone.length === 10 ? '91' + cleanPhone : cleanPhone;
+  const to = normalizeIndianWhatsAppPhone(body.customer_phone);
   const url = `https://graph.facebook.com/v20.0/${body.phone_number_id}/messages`;
 
   let messageText = String(body.custom_message || '');
@@ -115,38 +130,19 @@ async function callAiService(body: Record<string, any>) {
     }
   }
 
-  const isTemplate = body.message_type === 'hello_world' || body.use_template;
-  let payload: any = isTemplate
-    ? {
-        messaging_product: 'whatsapp',
-        to,
-        type: 'template',
-        template: {
-          name: 'hello_world',
-          language: { code: 'en_US' }
-        }
+  let payload: any;
+  if (body.template_name) {
+    payload = {
+      messaging_product: 'whatsapp',
+      to,
+      type: 'template',
+      template: {
+        name: body.template_name,
+        language: { code: body.template_language || 'en' },
+        ...(Array.isArray(body.template_components) ? { components: body.template_components } : {})
       }
-    : {
-        messaging_product: 'whatsapp',
-        to,
-        type: 'text',
-        text: { body: messageText },
-      };
-
-  let response = await (globalThis as any).fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${body.whatsapp_token}`,
-    },
-    body: JSON.stringify(payload),
-  });
-
-  let data = await response.json();
-
-  // If Meta rejected plain text due to 24-hr window / template restriction, retry with official hello_world template
-  if (!response.ok && (data.error?.code === 131047 || data.error?.message?.includes('template'))) {
-    console.warn('Plain text restricted by Meta. Retrying with official hello_world template...');
+    };
+  } else if (body.message_type === 'hello_world') {
     payload = {
       messaging_product: 'whatsapp',
       to,
@@ -156,22 +152,34 @@ async function callAiService(body: Record<string, any>) {
         language: { code: 'en_US' }
       }
     };
-    response = await (globalThis as any).fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${body.whatsapp_token}`,
-      },
-      body: JSON.stringify(payload),
-    });
-    data = await response.json();
+  } else {
+    payload = {
+      messaging_product: 'whatsapp',
+      to,
+      type: 'text',
+      text: { body: messageText },
+    };
   }
+
+  const response = await (globalThis as any).fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${body.whatsapp_token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+
+  const data = await response.json();
 
   if (!response.ok) {
     console.error('Meta WhatsApp API Error Details:', JSON.stringify(data, null, 2));
     const metaMsg = data.error?.message || data.detail || 'WhatsApp API request failed';
     if (data.error?.code === 190 || metaMsg.includes('Authentication Error') || metaMsg.includes('access token')) {
       throw new Error('Meta Access Token has expired (24h limit). Please click "Generate new token" in developers.facebook.com and update it in LenQredzo WhatsApp Settings.');
+    }
+    if (data.error?.code === 131047 || metaMsg.includes('Re-engagement message')) {
+      throw new Error('Meta 24-hour customer service window is closed for this recipient (error 131047). Send an approved Meta Utility Template or wait for the borrower to reply first.');
     }
     if (metaMsg.includes('not in allowed list') || data.error?.code === 131030) {
       throw new Error(`Recipient number (+${to}) is not in your Meta Test Recipient list. Please add it under 'Select recipient number' in developers.facebook.com to permit testing.`);
@@ -255,8 +263,8 @@ export const saveWhatsAppSettings = async (req: any, res: Response) => {
 export const getMessageTypes = async (_req: any, res: Response) => {
   res.json({ message_types: [
     'pending_emi', 'receipt', 'late_fee', 'guarantor_alert', 'credit_confirmation', 'welcome',
-    'greetings', 'birthday', 'new_branch', 'alert', 'before_auction', 'after_auction',
-    'cheque_deposit', 'cheque_return', 'receipt_cancel', 'member_enrolment', 'membership_renewal', 'penalty'
+    'greetings', 'birthday', 'new_branch', 'alert',
+    'cheque_deposit', 'cheque_return', 'receipt_cancel', 'member_enrolment', 'membership_renewal', 'penalty', 'custom'
   ] });
 };
 
@@ -348,23 +356,55 @@ export const sendManualMessage = async (req: any, res: Response) => {
 
 export const sendPendingEmiReminders = async (req: any, res: Response) => {
   try {
-    const credentials = await getCredentials(req.user.companyId);
+    const companyId = req.user.companyId;
+    const credentials = await getCredentials(companyId);
     if (!credentials) return res.status(400).json({ message: 'WhatsApp is not configured for this company' });
-    const company = await prisma.company.findUnique({ where: { id: req.user.companyId }, select: { name: true } });
+    const company = await prisma.company.findUnique({ where: { id: companyId }, select: { name: true } });
+    const clientUrl = process.env.CLIENT_URL || 'http://localhost:3000';
     const emis = await prisma.eMI.findMany({
-      where: { status: { not: 'paid' }, loan: { companyId: req.user.companyId } },
+      where: { status: { not: 'paid' }, loan: { companyId, status: 'active' } },
       include: { loan: { include: { customer: true } } }
     });
-    const results = [];
+    const results: any[] = [];
+    const errors: Array<{ emiId: number; phone: string; error: string }> = [];
+
     for (const emi of emis) {
-      const result = await callAiService({
-        ...credentials, message_type: 'pending_emi', customer_phone: emi.loan.customer.phone,
-        customer_name: emi.loan.customer.name, company_name: company?.name,
-        loan_id: String(emi.loanId), emi_amount: String(emi.amount), due_date: emi.dueDate.toISOString().slice(0, 10)
-      });
-      results.push(result);
+      if (!emi.loan.customer?.phone) continue;
+      const remainingAmount = Math.max(0, emi.amount - (emi.paidAmount || 0) + (emi.penalty || 0));
+      if (remainingAmount <= 0) continue;
+
+      try {
+        const result = await callAiService({
+          ...credentials,
+          message_type: 'pending_emi',
+          customer_phone: emi.loan.customer.phone,
+          customer_name: emi.loan.customer.name,
+          company_name: company?.name,
+          loan_id: `LN${1000 + emi.loanId}`,
+          emi_amount: String(remainingAmount),
+          due_date: emi.dueDate.toISOString().slice(0, 10),
+          payment_link: `${clientUrl}/pay/${emi.loanId}`
+        });
+        await prisma.whatsAppMessage.create({
+          data: {
+            companyId,
+            customerId: emi.loan.customer.id,
+            direction: 'sent',
+            message: result?.sentText || `Pending EMI reminder ₹${remainingAmount} for LN${1000 + emi.loanId}`,
+            messageType: 'pending_emi',
+            status: 'sent'
+          }
+        });
+        results.push(result);
+      } catch (itemErr: any) {
+        errors.push({
+          emiId: emi.id,
+          phone: emi.loan.customer.phone,
+          error: itemErr?.message || 'Send failed'
+        });
+      }
     }
-    res.json({ success: true, sent: results.length, results });
+    res.json({ success: errors.length === 0, sent: results.length, failed: errors.length, errors, results });
   } catch (error: any) { res.status(502).json({ message: error.message || 'Could not send pending EMI reminders' }); }
 };
 
@@ -475,7 +515,7 @@ export const getUpcomingDueReminders = async (req: any, res: Response) => {
 // 🤖 INTERACTIVE CUSTOMER WHATSAPP SELF-SERVICE BOT ENGINE
 // ─────────────────────────────────────────────────────────────
 
-export async function processCustomerBotReply(phone: string, rawText: string, companyId?: number) {
+export async function processCustomerBotReply(phone: string, rawText: string, companyId?: number, allowFallback = false) {
   const cleanPhone = String(phone || '').replace(/\D/g, '');
   const searchPhone = cleanPhone.length > 10 ? cleanPhone.slice(-10) : cleanPhone;
   const text = (rawText || '').trim().toLowerCase();
@@ -509,8 +549,8 @@ export async function processCustomerBotReply(phone: string, rawText: string, co
     });
   }
 
-  // Fallback to first available customer in company if search phone didn't match (for smooth testing)
-  if (!customer && companyId) {
+  // Optional sandbox-only fallback for UI simulator when test phone is omitted; never enabled for live public webhooks.
+  if (!customer && allowFallback && companyId) {
     customer = await prisma.customer.findFirst({
       where: { companyId },
       include: {
@@ -605,8 +645,8 @@ export async function processCustomerBotReply(phone: string, rawText: string, co
         replyText = `📑 *Mini Statement - LN${1000 + activeLoan.id}*\n\nBorrower: *${customerName}*\nIppativaraku system lo digital payment records emi register avvaledu.\nNext EMI pay cheyadaniki reply *2* ivvandi.`;
       } else {
         const lines = payments.map((p: any, idx: number) => {
-          const dt = new Date(p.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
-          return `${idx + 1}. *₹${p.amount.toLocaleString('en-IN')}* - Paid on ${dt} (${(p.paymentMethod || 'UPI').toUpperCase()})\n   UTR: ${p.utr || 'Direct Cash'}`;
+          const dt = new Date(p.paidAt || p.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+          return `${idx + 1}. *₹${p.amount.toLocaleString('en-IN')}* - Paid on ${dt} (${(p.method || 'Cash').toUpperCase()})\n   Ref: ${p.reference || 'Direct Cash'}`;
         }).join('\n\n');
 
         replyText = `📑 *Mini Statement (Last 3 Payments)*\nLoan Ref: *LN${1000 + activeLoan.id}*\nCustomer: *${customerName}*\n\n${lines}\n\n✅ Mee payments annee bank records lo successfully updated.\n_Reply Menu to return to main options._`;
@@ -691,7 +731,7 @@ export const simulateCustomerBotMessage = async (req: any, res: Response) => {
       return res.status(400).json({ success: false, message: 'message_text is required' });
     }
     const companyId = req.user?.companyId;
-    const result = await processCustomerBotReply(customer_phone || '', message_text, companyId);
+    const result = await processCustomerBotReply(customer_phone || '', message_text, companyId, true);
     res.json({
       success: true,
       incomingMessage: message_text,
@@ -734,9 +774,11 @@ export const verifyWhatsAppWebhook = (req: any, res: Response) => {
   const token = req.query['hub.verify_token'];
   const challenge = req.query['hub.challenge'];
 
-  const expectedToken = process.env.WHATSAPP_VERIFY_TOKEN || 'lenqredzo_verify_token';
+  const expectedToken =
+    process.env.WHATSAPP_VERIFY_TOKEN ||
+    (process.env.NODE_ENV !== 'production' ? 'lenqredzo_verify_token' : '');
 
-  if (mode === 'subscribe' && token === expectedToken) {
+  if (expectedToken && mode === 'subscribe' && token === expectedToken) {
     console.log('Meta WhatsApp Webhook verified successfully!');
     return res.status(200).send(challenge);
   }
@@ -745,16 +787,51 @@ export const verifyWhatsAppWebhook = (req: any, res: Response) => {
 
 export const handleWhatsAppWebhook = async (req: any, res: Response) => {
   try {
+    const appSecret = process.env.META_APP_SECRET || process.env.WHATSAPP_APP_SECRET || '';
+    if (appSecret) {
+      const signature = req.headers['x-hub-signature-256'] as string | undefined;
+      const rawBody: Buffer | string = req.rawBody || JSON.stringify(req.body);
+      if (!verifyMetaWebhookSignature(rawBody, appSecret, signature)) {
+        console.warn('Rejected WhatsApp webhook: invalid X-Hub-Signature-256');
+        return res.sendStatus(403);
+      }
+    }
+
     const entry = req.body?.entry?.[0];
     const changes = entry?.changes?.[0];
     const value = changes?.value;
-    const message = value?.messages?.[0];
+    const phoneNumberId = value?.metadata?.phone_number_id ? String(value.metadata.phone_number_id) : null;
 
-    if (message && message.type === 'text') {
+    // Resolve tenant company by Meta phone_number_id
+    let companyId: number | undefined;
+    if (phoneNumberId) {
+      const matchedCompany = await prisma.company.findFirst({
+        where: {
+          OR: [
+            { whatsappPhoneNumberId: phoneNumberId },
+            { whatsAppSettings: { is: { phoneNumberId } } }
+          ]
+        },
+        select: { id: true }
+      });
+      companyId = matchedCompany?.id;
+    }
+
+    const message = value?.messages?.[0];
+    const msgText =
+      message?.text?.body ||
+      message?.interactive?.button_reply?.title ||
+      message?.interactive?.list_reply?.title;
+
+    if (message && msgText) {
       const from = message.from;
-      const body = message.text?.body;
-      console.log(`Incoming WhatsApp webhook message from ${from}: ${body}`);
-      await processCustomerBotReply(from, body);
+      console.log(`Incoming WhatsApp webhook message from ${from} (company=${companyId ?? 'unmatched'}): ${msgText}`);
+      await processCustomerBotReply(from, msgText, companyId, false);
+    }
+
+    const statusEvent = value?.statuses?.[0];
+    if (statusEvent?.status === 'failed') {
+      console.warn('Meta WhatsApp delivery failure:', JSON.stringify(statusEvent.errors || statusEvent));
     }
 
     res.sendStatus(200);

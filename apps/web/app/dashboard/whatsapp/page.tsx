@@ -518,29 +518,35 @@ export default function WhatsAppHubPage() {
 
     setInputText('');
 
-    // If Meta API is configured, forward to backend
+    // If Meta API is configured, forward to backend and report real delivery outcome
     if (isMetaConfigured) {
       try {
         const token = localStorage.getItem('token');
-        await fetch(`${API_URL}/api/whatsapp/send`, {
+        const res = await fetch(`${API_URL}/api/whatsapp/send`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${token}`
           },
           body: JSON.stringify({
+            customer_id: Number.isFinite(Number(selectedContact.id)) ? Number(selectedContact.id) : undefined,
             customer_phone: selectedContact.phone,
             customer_name: selectedContact.name,
             custom_message: newMsg.text,
             message_type: 'custom'
           })
         });
-        showToast('✓ Delivered via official Meta WhatsApp API');
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data?.success) {
+          showToast('✓ Delivered via official Meta WhatsApp API');
+        } else {
+          showToast(`⚠ Meta API Error: ${data?.message || data?.error || `HTTP ${res.status}`}`);
+        }
       } catch {
-        showToast('Simulated in Sandbox (Backend offline)');
+        showToast('⚠ Backend unreachable — message saved locally only');
       }
     } else {
-      showToast('✓ Message sent in Sandbox mode (Live in CRM)');
+      showToast('ℹ Meta WhatsApp not configured — preview only (not delivered)');
     }
   };
 
@@ -611,17 +617,16 @@ export default function WhatsAppHubPage() {
         })
       });
 
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
         setIsMetaConfigured(true);
         setShowSettingsModal(false);
         showToast('✓ Meta WhatsApp Cloud API credentials saved successfully!');
       } else {
-        showToast('Could not save credentials to backend');
+        showToast(`⚠ ${data?.message || 'Could not save credentials to backend'}`);
       }
     } catch {
-      setIsMetaConfigured(true);
-      setShowSettingsModal(false);
-      showToast('✓ Saved locally (Sandbox Meta Mode Active)');
+      showToast('⚠ Network error: could not reach backend to save credentials');
     } finally {
       setSavingSettings(false);
     }

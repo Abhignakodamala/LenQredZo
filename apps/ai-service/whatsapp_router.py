@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 from datetime import datetime
 from typing import Optional
 
@@ -46,7 +47,14 @@ def verify_key(value: str = Header(default="")) -> None:
         raise HTTPException(status_code=403, detail="Unauthorized")
 
 
+def normalize_indian_phone(phone: str) -> str:
+    digits = re.sub(r"\D", "", str(phone or ""))
+    return f"91{digits[-10:]}" if len(digits) >= 10 else digits
+
+
 def build_message(req: MessageRequest) -> str:
+    if req.message_type == "custom" and req.custom_message:
+        return req.custom_message
     name = req.customer_name
     company = req.company_name or "LenQredzo Finance"
     loan = req.loan_id or "your loan"
@@ -63,14 +71,13 @@ def build_message(req: MessageRequest) -> str:
         "birthday": f"Dear {name},\n\n🎂 Happy Birthday! Wishing you a wonderful year ahead.\n\n{company}",
         "new_branch": f"Dear {name},\n\n🏢 {company} has opened a new branch at {req.branch_name or 'a new location'}. Visit us for financial services.",
         "alert": f"Dear {name},\n\n⚠️ Important message from {company}:\n\n{req.custom_message or 'Please contact your branch for more information.'}",
-        "before_auction": f"Dear {name},\n\n🔔 URGENT: Loan {loan} has ₹{amount} due and is scheduled for auction on {req.auction_date or 'the announced date'}. Please clear your dues immediately.\n\n{company}",
-        "after_auction": f"Dear {name},\n\nThe auction for Loan {loan} was completed on {datetime.now():%d %b %Y}. Please contact your branch for settlement details.\n\n{company}",
         "cheque_deposit": f"Dear {name},\n\n✅ Cheque received!\nCheque No: {req.cheque_number or 'N/A'}\nAmount: ₹{req.cheque_amount or '0'}\nLoan ID: {loan}\n\nPayment will be confirmed upon clearance.\n{company}",
         "cheque_return": f"Dear {name},\n\n❌ Cheque {req.cheque_number or 'N/A'} for ₹{req.cheque_amount or '0'} against Loan {loan} was returned unpaid. Please arrange alternative payment.\n\n{company}",
         "receipt_cancel": f"Dear {name},\n\nℹ️ Payment of ₹{req.paid_amount or '0'} on Loan {loan} has been cancelled or reversed. Please contact your branch.\n\n{company}",
         "member_enrolment": f"Dear {name},\n\nWelcome to the {company} team! 👋 Your account has been created successfully.\n\n{company}",
         "membership_renewal": f"Dear {name},\n\n📅 Your {req.plan_name or 'LenQredzo'} plan is due for renewal on {req.renewal_date or 'the renewal date'}.\n\nLenQredzo Team",
         "penalty": f"Dear {name},\n\n⚠️ A penalty of ₹{req.penalty_amount or '0'} was added to Loan {loan}. Total due: ₹{amount}.\n\n{company}",
+        "custom": req.custom_message or f"Dear {name}, please contact {company} for details on Loan {loan}.",
     }
     try:
         return messages[req.message_type]
@@ -81,10 +88,11 @@ def build_message(req: MessageRequest) -> str:
 @router.post("/whatsapp/send")
 async def send_whatsapp(req: MessageRequest, x_internal_key: str = Header(default="")):
     verify_key(x_internal_key)
+    to = normalize_indian_phone(req.customer_phone)
     url = f"https://graph.facebook.com/v20.0/{req.phone_number_id}/messages"
     payload = {
         "messaging_product": "whatsapp",
-        "to": req.customer_phone,
+        "to": to,
         "type": "text",
         "text": {"body": build_message(req)},
     }
@@ -96,8 +104,9 @@ async def send_whatsapp(req: MessageRequest, x_internal_key: str = Header(defaul
         data = {"detail": response.text}
     if response.status_code != 200:
         logger.error("WhatsApp API error: %s", data)
-        raise HTTPException(status_code=502, detail="WhatsApp API request failed")
-    return {"success": True, "message_type": req.message_type, "to": req.customer_phone, "whatsapp_response": data}
+        meta_err = data.get("error", {}).get("message") if isinstance(data, dict) else None
+        raise HTTPException(status_code=502, detail=meta_err or "WhatsApp API request failed")
+    return {"success": True, "message_type": req.message_type, "to": to, "whatsapp_response": data}
 
 
 @router.get("/whatsapp/message-types")
@@ -105,5 +114,5 @@ async def list_message_types(x_internal_key: str = Header(default="")):
     verify_key(x_internal_key)
     return {"message_types": [
         {"type": key, "label": key.replace("_", " ").title()}
-        for key in ["pending_emi", "receipt", "late_fee", "guarantor_alert", "credit_confirmation", "welcome", "greetings", "birthday", "new_branch", "alert", "before_auction", "after_auction", "cheque_deposit", "cheque_return", "receipt_cancel", "member_enrolment", "membership_renewal", "penalty"]
+        for key in ["pending_emi", "receipt", "late_fee", "guarantor_alert", "credit_confirmation", "welcome", "greetings", "birthday", "new_branch", "alert", "cheque_deposit", "cheque_return", "receipt_cancel", "member_enrolment", "membership_renewal", "penalty", "custom"]
     ]}

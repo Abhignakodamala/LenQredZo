@@ -9,13 +9,25 @@ import { logAudit } from '../../utils/audit';
 const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
 const AI_SERVICE_KEY = process.env.AI_SERVICE_KEY || process.env.INTERNAL_API_KEY || '';
 
+function verifyHmacSha256(payload: string | Buffer, secret: string, signature: string): boolean {
+  if (!secret || !signature) return false;
+  const expected = crypto.createHmac('sha256', secret).update(payload).digest('hex');
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  const sigBuf = Buffer.from(signature.trim(), 'utf8');
+  if (expectedBuf.length !== sigBuf.length) return false;
+  return crypto.timingSafeEqual(expectedBuf, sigBuf);
+}
+
 async function getCompanyRazorpay(companyId: number) {
   const razorpaySettings = await prisma.razorpaySettings.findUnique({
     where: { companyId },
   });
 
-  const keyId = (razorpaySettings && razorpaySettings.isEnabled) ? razorpaySettings.keyId : process.env.RAZORPAY_KEY_ID;
-  const keySecret = (razorpaySettings && razorpaySettings.isEnabled) ? razorpaySettings.keySecret : process.env.RAZORPAY_KEY_SECRET;
+  const useCompanySettings = Boolean(razorpaySettings && razorpaySettings.isEnabled);
+  const keyId = useCompanySettings ? razorpaySettings!.keyId : process.env.RAZORPAY_KEY_ID;
+  const keySecret = useCompanySettings
+    ? decrypt(razorpaySettings!.keySecret)
+    : process.env.RAZORPAY_KEY_SECRET;
 
   if (!keyId || !keySecret) {
     return null;
@@ -107,7 +119,7 @@ export const sendEmiPaymentLink = async (req: Request, res: Response) => {
       }
     });
 
-    if (!emi || emi.loanId !== Number(loanId)) {
+    if (!emi || emi.loanId !== Number(loanId) || emi.loan.companyId !== user.companyId) {
       return res.status(404).json({ error: 'EMI not found' });
     }
 
@@ -128,11 +140,9 @@ export const sendEmiPaymentLink = async (req: Request, res: Response) => {
       });
     }
 
-    // Format phone to standard Indian 10-digit / E.164
-    let cleanPhone = customer.phone.replace(/\D/g, '');
-    if (cleanPhone.length === 10) {
-      cleanPhone = '91' + cleanPhone;
-    }
+    // Format phone to standard Indian E.164 digits (handles +91, 0-prefix, 10-digit)
+    const rawDigits = customer.phone.replace(/\D/g, '');
+    const cleanPhone = rawDigits.length >= 10 ? '91' + rawDigits.slice(-10) : rawDigits;
 
     // Create Razorpay Payment Link
     const paymentLink: any = await rzp.instance.paymentLink.create({
@@ -238,66 +248,145 @@ export const sendEmiPaymentLink = async (req: Request, res: Response) => {
 export const handleRazorpayWebhook = async (req: Request, res: Response) => {
   try {
     const signature = req.headers['x-razorpay-signature'] as string;
-    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || process.env.RAZORPAY_KEY_SECRET;
+    const rawBody: Buffer | string = (req as any).rawBody || JSON.stringify(req.body);
 
-    if (!signature || !webhookSecret) {
-      return res.status(400).json({ error: 'Signature or secret missing' });
-    }
-
-    // Verify webhook signature
-    const bodyStr = JSON.stringify(req.body);
-    const expectedSignature = crypto
-      .createHmac('sha256', webhookSecret)
-      .update(bodyStr)
-      .digest('hex');
-
-    if (expectedSignature !== signature) {
-      console.warn('Razorpay webhook signature verification failed');
-      return res.status(400).json({ error: 'Invalid webhook signature' });
-    }
-
-    const event = req.body.event;
-    console.log(`Received verified Razorpay webhook: ${event}`);
-
-    // We handle payment_link.paid, payment.captured, or order.paid
-    let paymentEntity = req.body.payload?.payment?.entity;
-    let paymentLinkEntity = req.body.payload?.payment_link?.entity;
-
+    const paymentEntity = req.body.payload?.payment?.entity;
+    const paymentLinkEntity = req.body.payload?.payment_link?.entity;
     const notes = paymentLinkEntity?.notes || paymentEntity?.notes || {};
     const emiId = notes.emiId ? Number(notes.emiId) : null;
     const loanId = notes.loanId ? Number(notes.loanId) : null;
     const companyId = notes.companyId ? Number(notes.companyId) : null;
 
+    let webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || '';
+    if (!webhookSecret && companyId) {
+      const rzp = await getCompanyRazorpay(companyId);
+      if (rzp?.keySecret) webhookSecret = rzp.keySecret;
+    }
+    if (!webhookSecret) {
+      webhookSecret = process.env.RAZORPAY_KEY_SECRET || '';
+    }
+
+    if (!signature || !webhookSecret) {
+      return res.status(400).json({ error: 'Signature or secret missing' });
+    }
+
+    if (!verifyHmacSha256(rawBody, webhookSecret, signature)) {
+      console.warn('Razorpay webhook signature verification failed');
+      return res.status(400).json({ error: 'Invalid webhook signature' });
+    }
+
+    const event = String(req.body.event || '');
+    console.log(`Received verified Razorpay webhook: ${event}`);
+
+    // Handle failure / expiry events without marking EMI paid
+    if (event === 'payment.failed' || event === 'payment_link.expired' || event === 'payment_link.cancelled') {
+      const orderOrLinkId = paymentLinkEntity?.id || paymentEntity?.order_id;
+      if (orderOrLinkId) {
+        await prisma.payment.updateMany({
+          where: { razorpayOrderId: orderOrLinkId, status: 'pending' },
+          data: { status: event === 'payment_link.expired' ? 'expired' : 'failed' }
+        });
+      }
+      return res.json({ status: 'recorded_failure', event });
+    }
+
+    // Only credit EMI on verified paid/captured events
+    const isPaidEvent =
+      event === 'payment_link.paid' ||
+      event === 'order.paid' ||
+      (event === 'payment.captured' && !paymentLinkEntity);
+
+    if (!isPaidEvent) {
+      return res.json({ status: 'ignored_event', event });
+    }
+
     if (!emiId || !loanId) {
-      // Event acknowledged even if not an EMI link
-      return res.json({ status: 'ignored_non_emi' });
+      return res.json({ status: 'ignored_non_emi', event });
     }
 
     const paidAmount = (paymentEntity?.amount || paymentLinkEntity?.amount || 0) / 100;
-    const razorpayPaymentId = paymentEntity?.id || 'ONLINE_UPI';
+    const razorpayPaymentId = paymentEntity?.id || null;
+    const orderOrLinkId = paymentLinkEntity?.id || paymentEntity?.order_id || null;
 
-    // 1. Mark EMI as paid
-    const updatedEmi = await prisma.eMI.update({
-      where: { id: emiId },
-      data: {
-        status: 'paid',
-        paidAmount: Math.round(paidAmount),
+    if (paidAmount <= 0) {
+      return res.json({ status: 'ignored_zero_amount', event });
+    }
+
+    // Idempotency guard: prevent duplicate processing on Razorpay webhook retries
+    if (razorpayPaymentId) {
+      const duplicate = await prisma.payment.findUnique({ where: { razorpayPaymentId } });
+      if (duplicate) {
+        return res.json({ status: 'already_processed', paymentId: duplicate.id });
       }
+    }
+
+    const txResult = await prisma.$transaction(async (tx) => {
+      const emi = await tx.eMI.findUnique({ where: { id: emiId } });
+      if (!emi || emi.loanId !== loanId) {
+        return { notFound: true as const };
+      }
+
+      const alreadyPaid = emi.status === 'paid';
+      const newPaid = alreadyPaid ? emi.paidAmount : Math.min(emi.amount, (emi.paidAmount || 0) + Math.round(paidAmount));
+      const updatedEmi = alreadyPaid
+        ? emi
+        : await tx.eMI.update({
+            where: { id: emiId },
+            data: {
+              paidAmount: newPaid,
+              status: newPaid >= emi.amount ? 'paid' : 'partial',
+              paidAt: new Date(),
+            }
+          });
+
+      const pendingRecord = orderOrLinkId
+        ? await tx.payment.findFirst({ where: { razorpayOrderId: orderOrLinkId, status: 'pending' } })
+        : null;
+
+      if (pendingRecord) {
+        await tx.payment.update({
+          where: { id: pendingRecord.id },
+          data: {
+            amount: paidAmount,
+            method: paymentEntity?.method || pendingRecord.method || 'upi',
+            status: 'success',
+            verified: true,
+            paidAt: new Date(),
+            razorpayPaymentId,
+            reference: paymentLinkEntity?.short_url || razorpayPaymentId || pendingRecord.reference,
+          }
+        });
+      } else {
+        await tx.payment.create({
+          data: {
+            loanId,
+            amount: paidAmount,
+            method: paymentEntity?.method || 'upi',
+            status: 'success',
+            verified: true,
+            paidAt: new Date(),
+            razorpayPaymentId,
+            reference: paymentLinkEntity?.short_url || razorpayPaymentId || `RZP-${emiId}`,
+          }
+        });
+      }
+
+      const remainingPending = await tx.eMI.count({
+        where: { loanId, status: { not: 'paid' } }
+      });
+      if (remainingPending === 0) {
+        await tx.loan.update({
+          where: { id: loanId },
+          data: { status: 'completed' }
+        });
+      }
+
+      return { notFound: false as const, updatedEmi };
     });
 
-    // 2. Mark Payment record as verified & success
-    await prisma.payment.create({
-      data: {
-        loanId,
-        amount: paidAmount,
-        method: paymentEntity?.method || 'upi',
-        status: 'success',
-        verified: true,
-        paidAt: new Date(),
-        razorpayPaymentId,
-        reference: paymentLinkEntity?.short_url || razorpayPaymentId,
-      }
-    });
+    if (txResult.notFound) {
+      return res.status(404).json({ error: 'Loan/EMI mismatch in webhook notes' });
+    }
 
     // 3. Log Audit
     if (companyId) {
@@ -307,7 +396,7 @@ export const handleRazorpayWebhook = async (req: Request, res: Response) => {
           action: 'ONLINE_EMI_VERIFIED',
           entityType: 'EMI',
           entityId: emiId,
-          details: `Automated Razorpay verification: ₹${paidAmount} collected via ${paymentEntity?.method || 'UPI'}. Txn: ${razorpayPaymentId}`
+          details: `Automated Razorpay verification (${event}): ₹${paidAmount} collected via ${paymentEntity?.method || 'UPI'}. Txn: ${razorpayPaymentId || orderOrLinkId || 'N/A'}`
         }
       });
 
@@ -320,7 +409,7 @@ export const handleRazorpayWebhook = async (req: Request, res: Response) => {
       if (loan?.customer?.phone) {
         const waCreds = await getWhatsAppCredentials(companyId);
         if (waCreds) {
-          await sendWhatsApp({
+          const waResult = await sendWhatsApp({
             ...waCreds,
             message_type: 'receipt',
             customer_phone: loan.customer.phone,
@@ -329,6 +418,19 @@ export const handleRazorpayWebhook = async (req: Request, res: Response) => {
             paid_amount: String(paidAmount),
             payment_method: (paymentEntity?.method || 'UPI').toUpperCase(),
           });
+
+          if (waResult?.success) {
+            await prisma.whatsAppMessage.create({
+              data: {
+                companyId,
+                customerId: loan.customer.id,
+                direction: 'sent',
+                message: `Payment receipt sent for ₹${paidAmount} (Loan LN${1000 + loan.id})`,
+                messageType: 'receipt',
+                status: 'sent'
+              }
+            });
+          }
         }
       }
     }
@@ -349,19 +451,42 @@ export const createOrder = async (req: Request, res: Response) => {
     const user = (req as any).user;
     if (!user || !user.companyId) return res.status(401).json({ error: 'Unauthorized' });
 
+    const numericAmount = Number(amount);
+    const numericLoanId = Number(loanId);
+    if (!numericLoanId || !Number.isFinite(numericAmount) || numericAmount <= 0) {
+      return res.status(400).json({ error: 'Valid loanId and positive amount are required' });
+    }
+
+    const loan = await prisma.loan.findUnique({ where: { id: numericLoanId } });
+    if (!loan || loan.companyId !== user.companyId) {
+      return res.status(404).json({ error: 'Loan not found' });
+    }
+
+    if (emiId) {
+      const emi = await prisma.eMI.findUnique({ where: { id: Number(emiId) } });
+      if (!emi || emi.loanId !== loan.id) {
+        return res.status(404).json({ error: 'EMI not found for this loan' });
+      }
+    }
+
     const rzp = await getCompanyRazorpay(user.companyId);
     if (!rzp) return res.status(400).json({ error: 'Razorpay is not configured' });
 
     const order = await rzp.instance.orders.create({
-      amount: Math.round(amount * 100),
+      amount: Math.round(numericAmount * 100),
       currency: 'INR',
-      receipt: `receipt_emi_${emiId}`,
+      receipt: `receipt_emi_${emiId || loan.id}`,
+      notes: {
+        loanId: String(loan.id),
+        emiId: emiId ? String(emiId) : '',
+        companyId: String(user.companyId),
+      }
     });
 
     const payment = await prisma.payment.create({
       data: {
-        loanId,
-        amount,
+        loanId: loan.id,
+        amount: numericAmount,
         method: 'razorpay',
         razorpayOrderId: order.id,
       },
@@ -379,18 +504,29 @@ export const verifyPayment = async (req: Request, res: Response) => {
     const user = (req as any).user;
     if (!user || !user.companyId) return res.status(401).json({ error: 'Unauthorized' });
 
+    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature || !paymentId) {
+      return res.status(400).json({ success: false, error: 'Missing required payment verification fields' });
+    }
+
+    const existingPayment = await prisma.payment.findUnique({
+      where: { id: Number(paymentId) },
+      include: { loan: true }
+    });
+    if (!existingPayment || existingPayment.loan.companyId !== user.companyId) {
+      return res.status(404).json({ success: false, error: 'Payment record not found' });
+    }
+
     const rzp = await getCompanyRazorpay(user.companyId);
     if (!rzp) return res.status(400).json({ error: 'Razorpay is not configured' });
 
     const body = razorpay_order_id + '|' + razorpay_payment_id;
-    const expectedSignature = crypto
-      .createHmac('sha256', rzp.keySecret)
-      .update(body.toString())
-      .digest('hex');
+    if (!verifyHmacSha256(body, rzp.keySecret, String(razorpay_signature))) {
+      return res.status(400).json({ success: false, error: 'Invalid signature' });
+    }
 
-    if (expectedSignature === razorpay_signature) {
-      await prisma.payment.update({
-        where: { id: paymentId },
+    await prisma.$transaction(async (tx) => {
+      await tx.payment.update({
+        where: { id: existingPayment.id },
         data: {
           razorpayPaymentId: razorpay_payment_id,
           razorpaySignature: razorpay_signature,
@@ -401,16 +537,40 @@ export const verifyPayment = async (req: Request, res: Response) => {
       });
 
       if (emiId) {
-        await prisma.eMI.update({
-          where: { id: emiId },
-          data: { status: 'paid' },
-        });
+        const emi = await tx.eMI.findUnique({ where: { id: Number(emiId) } });
+        if (emi && emi.loanId === existingPayment.loanId && emi.status !== 'paid') {
+          const newPaid = Math.min(emi.amount, (emi.paidAmount || 0) + Math.round(existingPayment.amount));
+          await tx.eMI.update({
+            where: { id: emi.id },
+            data: {
+              paidAmount: newPaid,
+              status: newPaid >= emi.amount ? 'paid' : 'partial',
+              paidAt: new Date(),
+            },
+          });
+        }
       }
 
-      res.json({ success: true, message: 'Payment verified successfully' });
-    } else {
-      res.status(400).json({ success: false, error: 'Invalid signature' });
-    }
+      const remainingPending = await tx.eMI.count({
+        where: { loanId: existingPayment.loanId, status: { not: 'paid' } }
+      });
+      if (remainingPending === 0) {
+        await tx.loan.update({
+          where: { id: existingPayment.loanId },
+          data: { status: 'completed' }
+        });
+      }
+    });
+
+    await logAudit({
+      req,
+      action: 'RAZORPAY_PAYMENT_VERIFIED',
+      entityType: 'Payment',
+      entityId: existingPayment.id,
+      details: `Verified Razorpay payment ₹${existingPayment.amount} (${razorpay_payment_id}) for Loan LN${1000 + existingPayment.loanId}`
+    });
+
+    return res.json({ success: true, message: 'Payment verified successfully' });
   } catch (error) {
     res.status(500).json({ error: 'Failed to verify payment' });
   }
@@ -593,56 +753,30 @@ export const submitPublicUpiPayment = async (req: Request, res: Response) => {
       });
     }
 
-    const newPaid = (emi.paidAmount || 0) + payAmount;
-    const fullyCleared = newPaid >= emi.amount;
     const now = new Date();
     const dateStr = now.toISOString().slice(0, 10).replace(/-/g, '');
     const randSuffix = Math.random().toString(36).substring(2, 7).toUpperCase();
     const receiptNumber = `RCT-UPI-${dateStr}-${randSuffix}`;
 
-    const result = await prisma.$transaction(async (tx) => {
-      await tx.eMI.update({
-        where: { id: emi.id },
-        data: {
-          paidAmount: newPaid,
-          status: fullyCleared ? 'paid' : 'partial'
-        }
-      });
-
-      const payment = await tx.payment.create({
-        data: {
-          loanId: loan.id,
-          amount: payAmount,
-          method: 'upi_borrower_portal',
-          reference: cleanUtr,
-          verified: true,
-          status: 'completed',
-          paidAt: now
-        }
-      });
-
-      const remainingPending = await tx.eMI.count({
-        where: { loanId: loan.id, status: { not: 'paid' } }
-      });
-
-      let loanCompleted = false;
-      if (remainingPending === 0) {
-        await tx.loan.update({
-          where: { id: loan.id },
-          data: { status: 'completed' }
-        });
-        loanCompleted = true;
+    // Security: Public self-reported UTR claims must NOT auto-clear an EMI as paid until staff or bank/Razorpay reconciles it.
+    const payment = await prisma.payment.create({
+      data: {
+        loanId: loan.id,
+        amount: payAmount,
+        method: 'upi_borrower_portal',
+        reference: cleanUtr,
+        verified: false,
+        status: 'pending_verification',
+        paidAt: now
       }
-
-      return { payment, loanCompleted };
     });
 
     await prisma.auditLog.create({
       data: {
         companyId: loan.companyId || 0,
-        action: 'BORROWER_UPI_PAYMENT',
+        action: 'BORROWER_UPI_SUBMITTED',
         entityType: 'Payment',
-        entityId: result.payment.id,
+        entityId: payment.id,
         details: JSON.stringify({
           receiptNumber,
           loanId: loan.id,
@@ -652,15 +786,16 @@ export const submitPublicUpiPayment = async (req: Request, res: Response) => {
           utr: cleanUtr,
           payerName: payerName || loan.customer?.name,
           payerPhone: payerPhone || loan.customer?.phone,
-          paidAt: now.toISOString(),
-          loanCompleted: result.loanCompleted
+          submittedAt: now.toISOString(),
+          verified: false
         })
       }
     });
 
     res.json({
       success: true,
-      message: `Payment of ₹${payAmount.toLocaleString('en-IN')} confirmed successfully!`,
+      pendingVerification: true,
+      message: `UPI reference ₹${payAmount.toLocaleString('en-IN')} submitted! It will reflect after bank/staff verification.`,
       receipt: {
         receiptNumber,
         loanRef: `LN${1000 + loan.id}`,
@@ -669,8 +804,8 @@ export const submitPublicUpiPayment = async (req: Request, res: Response) => {
         utr: cleanUtr,
         paidAt: now.toISOString(),
         companyName: loan.company?.name || 'LenQredzo Capital',
-        loanCompleted: result.loanCompleted,
-        status: fullyCleared ? 'CLEARED' : 'PARTIAL'
+        loanCompleted: false,
+        status: 'PENDING_VERIFICATION'
       }
     });
   } catch (error: any) {

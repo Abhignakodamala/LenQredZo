@@ -78,8 +78,13 @@ app.use(cors({
 }));
 // Needed so the login rate-limiter sees real client IPs behind a host/proxy.
 app.set('trust proxy', 1);
-// Cap request body size
-app.use(express.json({ limit: '10mb' }));
+// Cap request body size and preserve raw buffer for Razorpay / Meta webhook HMAC verification
+app.use(express.json({
+  limit: '10mb',
+  verify: (req: any, _res, buf) => {
+    req.rawBody = buf;
+  }
+}));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // Serve uploaded KYC documents and assets statically

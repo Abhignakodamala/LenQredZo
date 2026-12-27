@@ -284,7 +284,7 @@ export const getUpcomingPreDebitEmis = async (req: Request, res: Response) => {
       where: {
         companyId: user.companyId,
         entityType: 'Mandate',
-        action: 'CREATE_MANDATE'
+        action: { in: ['MANDATE_CREATED', 'CREATE_MANDATE'] }
       },
       orderBy: { createdAt: 'desc' }
     });
@@ -554,7 +554,7 @@ export const triggerPreDebitCron = async (req: Request, res: Response) => {
       where: {
         companyId: user.companyId,
         entityType: 'Mandate',
-        action: 'CREATE_MANDATE'
+        action: { in: ['MANDATE_CREATED', 'CREATE_MANDATE'] }
       },
       orderBy: { createdAt: 'desc' }
     });

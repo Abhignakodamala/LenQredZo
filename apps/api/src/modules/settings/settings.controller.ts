@@ -4,6 +4,7 @@ import bcrypt from 'bcrypt';
 import path from 'path';
 import fs from 'fs';
 import multer from 'multer';
+import { encrypt, decrypt } from '../../utils/encryption';
 
 const UPLOADS_ROOT = path.resolve(__dirname, '../../../uploads');
 const LOGOS_UPLOAD_DIR = path.join(UPLOADS_ROOT, 'logos');
@@ -238,10 +239,11 @@ export const getRazorpaySettings = async (req: any, res: Response) => {
     if (!settings) {
       return res.json({ configured: false, keyId: '', isEnabled: false });
     }
+    const plainSecret = settings.keySecret ? decrypt(settings.keySecret) : '';
     return res.json({
       configured: true,
       keyId: settings.keyId,
-      keySecretMasked: settings.keySecret ? `••••••••${settings.keySecret.slice(-4)}` : '',
+      keySecretMasked: plainSecret ? `••••••••${plainSecret.slice(-4)}` : '',
       isEnabled: settings.isEnabled
     });
   } catch (error: any) {
@@ -263,24 +265,26 @@ export const updateRazorpaySettings = async (req: any, res: Response) => {
     // Keep existing secret if empty or unchanged
     let finalSecret = keySecret ? String(keySecret).trim() : '';
     if (!finalSecret || finalSecret.includes('••••')) {
-      finalSecret = existing?.keySecret || '';
+      finalSecret = existing?.keySecret ? decrypt(existing.keySecret) : '';
     }
 
     if (!finalSecret) {
       return res.status(400).json({ error: 'Razorpay Key Secret is required' });
     }
 
+    const encryptedSecret = encrypt(finalSecret);
+
     const saved = await prisma.razorpaySettings.upsert({
       where: { companyId },
       create: {
         companyId,
         keyId: String(keyId).trim(),
-        keySecret: finalSecret,
+        keySecret: encryptedSecret,
         isEnabled: Boolean(isEnabled)
       },
       update: {
         keyId: String(keyId).trim(),
-        keySecret: finalSecret,
+        keySecret: encryptedSecret,
         isEnabled: Boolean(isEnabled)
       }
     });
@@ -306,7 +310,7 @@ export const testRazorpayConnection = async (req: any, res: Response) => {
     const keyId = req.body.keyId ? String(req.body.keyId).trim() : settings?.keyId;
     let keySecret = req.body.keySecret ? String(req.body.keySecret).trim() : '';
     if (!keySecret || keySecret.includes('••••')) {
-      keySecret = settings?.keySecret || '';
+      keySecret = settings?.keySecret ? decrypt(settings.keySecret) : '';
     }
 
     if (!keyId || !keySecret) {

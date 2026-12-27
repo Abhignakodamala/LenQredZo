@@ -230,10 +230,12 @@ export default function BorrowerPaymentPage() {
                 ✓
               </div>
               <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 800, letterSpacing: '0.3px' }}>
-                PAYMENT CONFIRMED
+                {receipt.status === 'PENDING_VERIFICATION' ? 'UTR SUBMITTED FOR VERIFICATION' : 'PAYMENT CONFIRMED'}
               </h2>
               <div style={{ fontSize: '13px', color: '#bbf7d0', marginTop: '4px' }}>
-                Credited Instantly to {receipt.companyName}
+                {receipt.status === 'PENDING_VERIFICATION'
+                  ? `Recorded by ${receipt.companyName} — subject to bank clearance`
+                  : `Credited Instantly to ${receipt.companyName}`}
               </div>
             </div>
 
@@ -291,10 +293,14 @@ export default function BorrowerPaymentPage() {
                     fontSize: '11px',
                     padding: '2px 8px',
                     borderRadius: '4px',
-                    background: receipt.loanCompleted ? '#dcfce7' : '#f0f9ff',
-                    color: receipt.loanCompleted ? '#166534' : '#0369a1'
+                    background: receipt.loanCompleted ? '#dcfce7' : receipt.status === 'PENDING_VERIFICATION' ? '#fef3c7' : '#f0f9ff',
+                    color: receipt.loanCompleted ? '#166534' : receipt.status === 'PENDING_VERIFICATION' ? '#92400e' : '#0369a1'
                   }}>
-                    {receipt.loanCompleted ? 'LOAN FULLY CLEARED' : 'INSTALLMENT CREDITED'}
+                    {receipt.loanCompleted
+                      ? 'LOAN FULLY CLEARED'
+                      : receipt.status === 'PENDING_VERIFICATION'
+                      ? 'PENDING STAFF VERIFICATION'
+                      : 'INSTALLMENT CREDITED'}
                   </span>
                 </div>
               </div>
