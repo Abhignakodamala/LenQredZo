@@ -28,7 +28,7 @@ export default function LoanLedgerModal({ loan, onClose }: LoanLedgerModalProps)
         : 'S.T.B.D.';
 
   const yrShort = new Date(loan.createdAt || Date.now()).getFullYear().toString().slice(-2);
-  const accountNo = `${schemeCode.replace(/\./g, '')} - ${loan.id}/${yrShort}`;
+  const accountNo = loan.accountNo || `${schemeCode.replace(/\./g, '')} - ${loan.id}/${yrShort}`;
 
   const emis = [...(loan.emis || [])].sort(
     (a: any, b: any) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime()

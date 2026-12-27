@@ -64,6 +64,7 @@ type LoanDetail = {
   payments?: Array<{ id: number; amount: number; method?: string; reference?: string; verified?: boolean; paidAt?: string }>;
   guarantors?: Array<{ id: number; name: string; phone?: string; relationship?: string; aadhar?: string; pan?: string; type?: string; address?: string }>;
   cEntries?: Array<{ code: string; number: string; name: string; status: 'not_used' | 'used' }>;
+  accountNo?: string | null;
 };
 
 type AuthUser = { userId: number; role: string; companyId: number | null; branchId: number | null } | null;
@@ -1184,6 +1185,7 @@ export default function LoanDetailPage() {
           <div style={{ background: 'white', padding: '20px', borderRadius: '12px', border: '1px solid #e5e7eb' }}>
             <h3 style={{ fontSize: '15px', fontWeight: '700', margin: '0 0 16px', color: '#111827' }}>📋 Loan Details</h3>
             {[
+              ['A/c. No.', loan.accountNo || `LN${1000 + loan.id}`],
               ['Customer', loan.customer?.name],
               ['Phone', loan.customer?.phone],
               ['Loan Type', loan.type],

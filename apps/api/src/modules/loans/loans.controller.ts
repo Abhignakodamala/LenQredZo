@@ -168,8 +168,33 @@ export const createLoan = async (req: any, res: Response) => {
       customEmiAmount = 0,
       roundingMode = 'adjust_last',
       collectFirstInstallment = false,
+      accountNo = '',
       guarantors = []
     } = req.body;
+
+    const cleanAccountNo = typeof accountNo === 'string' ? accountNo.trim().toUpperCase() : '';
+    if (cleanAccountNo) {
+      const existingAccLogs = await prisma.auditLog.findMany({
+        where: {
+          companyId,
+          entityType: 'Loan',
+          action: 'LOAN_CUSTOM_ACCOUNT_NO'
+        },
+        select: { entityId: true, details: true }
+      });
+      const dup = existingAccLogs.find((log) => {
+        if (!log.details) return false;
+        try {
+          const parsed = JSON.parse(log.details);
+          return String(parsed.accountNo || '').trim().toUpperCase() === cleanAccountNo;
+        } catch {
+          return false;
+        }
+      });
+      if (dup) {
+        return res.status(400).json({ message: `Account No "${cleanAccountNo}" already exists. Please use a unique number.` });
+      }
+    }
 
     
     const { emiAmount, disbursedAmount: baseDisburse } = calculateInstallment(
@@ -263,12 +288,22 @@ export const createLoan = async (req: any, res: Response) => {
       }))
     });
 
+    if (cleanAccountNo) {
+      await logAudit({
+        req,
+        action: 'LOAN_CUSTOM_ACCOUNT_NO',
+        entityType: 'Loan',
+        entityId: loan.id,
+        details: JSON.stringify({ accountNo: cleanAccountNo })
+      });
+    }
+
     await logAudit({
       req, action: 'CREATE_LOAN', entityType: 'Loan', entityId: loan.id,
-      details: `Created ${type} loan LN${1000 + loan.id} of ₹${amount} for customer #${customerId}`
+      details: `Created ${type} loan ${cleanAccountNo || `LN${1000 + loan.id}`} of ₹${amount} for customer #${customerId}`
     });
 
-    res.status(201).json({ message: 'Loan created successfully', loan, emiAmount, disbursedAmount: finalDisbursed, processingFeeAmount });
+    res.status(201).json({ message: 'Loan created successfully', loan: { ...loan, accountNo: cleanAccountNo || null }, emiAmount, disbursedAmount: finalDisbursed, processingFeeAmount });
   } catch (error) {
     res.status(500).json({ message: 'Server error', error });
   }
@@ -280,7 +315,23 @@ export const getAllLoans = async (req: any, res: Response) => {
       where: loanScope(req.user),
       include: { customer: true, emis: true }
     });
-    res.json(loans.map(l => ({ ...l, customer: maskCustomer(l.customer) })));
+    const accLogs = await prisma.auditLog.findMany({
+      where: {
+        companyId: req.user.companyId,
+        entityType: 'Loan',
+        action: 'LOAN_CUSTOM_ACCOUNT_NO'
+      },
+      orderBy: { createdAt: 'desc' }
+    });
+    const accMap = new Map<number, string>();
+    for (const log of accLogs) {
+      if (!log.entityId || accMap.has(log.entityId) || !log.details) continue;
+      try {
+        const parsed = JSON.parse(log.details);
+        if (parsed.accountNo) accMap.set(log.entityId, parsed.accountNo);
+      } catch {}
+    }
+    res.json(loans.map(l => ({ ...l, accountNo: accMap.get(l.id) || null, customer: maskCustomer(l.customer) })));
   } catch (error) {
     res.status(500).json({ message: 'Server error', error });
   }
@@ -398,8 +449,26 @@ export const getLoanById = async (req: any, res: Response) => {
       } catch {}
     }
 
+    let accountNo: string | null = null;
+    const accAudit = await prisma.auditLog.findFirst({
+      where: {
+        companyId: loan.companyId || req.user.companyId,
+        entityType: 'Loan',
+        entityId: loan.id,
+        action: 'LOAN_CUSTOM_ACCOUNT_NO'
+      },
+      orderBy: { createdAt: 'desc' }
+    });
+    if (accAudit && accAudit.details) {
+      try {
+        const parsed = JSON.parse(accAudit.details);
+        if (parsed.accountNo) accountNo = parsed.accountNo;
+      } catch {}
+    }
+
     const safe = {
       ...loan,
+      accountNo,
       customer: maskCustomer(loan.customer),
       guarantors: (loan.guarantors || []).map(maskGuarantor),
       disbursalVoucher,

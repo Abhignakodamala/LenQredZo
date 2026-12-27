@@ -32,6 +32,7 @@ type Guarantor = {
 
 type Loan = {
   id: number;
+  accountNo?: string | null;
   customer?: { name: string } | null;
   type: string;
   amount: number;
@@ -43,6 +44,7 @@ type Loan = {
 
 type LoanForm = {
   customerId: string;
+  accountNo: string;
   type: string;
   amount: string;
   interestRate: string;
@@ -107,7 +109,7 @@ export default function LoansPage() {
   const [showForm, setShowForm] = useState(false);
   const [search, setSearch] = useState('');
   const emptyForm: LoanForm = {
-    customerId: '', type: 'Personal Loan', amount: '',
+    customerId: '', accountNo: '', type: 'Personal Loan', amount: '',
     interestRate: '3', interestType: 'flat',
     frequency: 'monthly', tenure: '', deductUpfront: false,
     hasProcessingFee: false, processingFee: '', processingFeeType: 'percentage',
@@ -206,6 +208,26 @@ const [guarantors, setGuarantors] = useState<Guarantor[]>([{ ...emptyGuarantor }
     return pr === 0 ? Math.round(p / t) : Math.round((p * pr * Math.pow(1 + pr, t)) / (Math.pow(1 + pr, t) - 1));
   };
 
+  const getSchemePrefix = (freq: string) =>
+    freq === 'daily' || freq === 'weekly' ? 'TBD' : freq === 'lumpsum' ? 'CD' : 'STBD';
+
+  const suggestNextAccountNo = (freq: string) => {
+    const prefix = getSchemePrefix(freq);
+    const yy = new Date().getFullYear().toString().slice(-2);
+    let maxSerial = 0;
+    const regex = new RegExp(`^${prefix}[-\\s]*(\\d+)\\/${yy}$`, 'i');
+    for (const l of loans) {
+      if (!l.accountNo) continue;
+      const m = l.accountNo.trim().match(regex);
+      if (m) {
+        const num = parseInt(m[1], 10);
+        if (!isNaN(num) && num > maxSerial) maxSerial = num;
+      }
+    }
+    const nextSerial = String(maxSerial + 1).padStart(2, '0');
+    return `${prefix}-${nextSerial}/${yy}`;
+  };
+
   const updateGuarantor = (idx: number, field: keyof Guarantor, value: string) => {
     const ng = [...guarantors];
     ng[idx] = { ...ng[idx], [field]: value };
@@ -230,7 +252,9 @@ const [guarantors, setGuarantors] = useState<Guarantor[]>([{ ...emptyGuarantor }
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('token') || ''}` },
         body: JSON.stringify({
-          customerId: Number(form.customerId), type: form.type,
+          customerId: Number(form.customerId),
+          accountNo: form.accountNo.trim(),
+          type: form.type,
           amount: Number(form.amount), interestRate: Number(form.interestRate),
           interestType: form.interestType, frequency: form.frequency,
           tenure: Number(form.tenure), deductUpfront: form.deductUpfront,
@@ -336,6 +360,7 @@ const [guarantors, setGuarantors] = useState<Guarantor[]>([{ ...emptyGuarantor }
     const q = search.toLowerCase();
     return (l.customer?.name || '').toLowerCase().includes(q) ||
       (l.type || '').toLowerCase().includes(q) ||
+      (l.accountNo || '').toLowerCase().includes(q) ||
       ('ln' + (1000 + l.id)).includes(q);
   });
 
@@ -379,7 +404,12 @@ const [guarantors, setGuarantors] = useState<Guarantor[]>([{ ...emptyGuarantor }
             </button>
             {canCreateLoan && (
               <button
-                onClick={() => setShowForm(!showForm)}
+                onClick={() => {
+                  if (!showForm) {
+                    setForm({ ...emptyForm, accountNo: suggestNextAccountNo(emptyForm.frequency) });
+                  }
+                  setShowForm(!showForm);
+                }}
                 style={{
                   height: '38px',
                   background: '#1e40af',
@@ -500,6 +530,26 @@ const [guarantors, setGuarantors] = useState<Guarantor[]>([{ ...emptyGuarantor }
               </div>
 
               <div style={{ gridColumn: '1 / -1' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                  <label style={lbl}>A/c. No. (Custom Book Number)</label>
+                  <button
+                    type="button"
+                    onClick={() => setForm({ ...form, accountNo: suggestNextAccountNo(form.frequency) })}
+                    style={{ background: 'none', border: 'none', color: '#1e40af', fontSize: '11.5px', fontWeight: 600, cursor: 'pointer', textDecoration: 'underline', padding: 0 }}
+                  >
+                    Auto-suggest next ({suggestNextAccountNo(form.frequency)})
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={form.accountNo}
+                  onChange={e => setForm({ ...form, accountNo: e.target.value.toUpperCase() })}
+                  placeholder="e.g. STBD-80/26 or TBD-01/26"
+                  style={{ ...inp, fontWeight: 700, color: '#1e40af' }}
+                />
+              </div>
+
+              <div style={{ gridColumn: '1 / -1' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px', gap: '12px', flexWrap: 'wrap' }}>
                   <div>
                     <label style={lbl}>Loan Amount</label>
@@ -600,21 +650,21 @@ const [guarantors, setGuarantors] = useState<Guarantor[]>([{ ...emptyGuarantor }
                       title: '⚡ TBD (Daily / Weekly)',
                       desc: 'Short-cycle daily (30d=1mo) or weekly (4w=1mo) collection',
                       active: form.frequency === 'daily' || form.frequency === 'weekly',
-                      onClick: () => setForm({ ...form, frequency: 'daily', interestType: 'flat', tenure: form.tenure || '100', interestRate: form.interestRate || '3', deductUpfront: true })
+                      onClick: () => setForm({ ...form, frequency: 'daily', accountNo: suggestNextAccountNo('daily'), interestType: 'flat', tenure: form.tenure || '100', interestRate: form.interestRate || '3', deductUpfront: true })
                     },
                     {
                       id: 'STBD',
                       title: '📅 STBD (Monthly EMI)',
                       desc: 'Fixed monthly installment (e.g. ₹1L @ 3%/mo = ₹13,000)',
                       active: form.frequency === 'monthly' || form.frequency === 'yearly',
-                      onClick: () => setForm({ ...form, frequency: 'monthly', interestType: 'flat', tenure: '10', interestRate: form.interestRate || '3', deductUpfront: false })
+                      onClick: () => setForm({ ...form, frequency: 'monthly', accountNo: suggestNextAccountNo('monthly'), interestType: 'flat', tenure: '10', interestRate: form.interestRate || '3', deductUpfront: false })
                     },
                     {
                       id: 'CD',
                       title: '💰 CD (Lump-Sum / Bullet)',
                       desc: 'Zero monthly EMI · Full Principal + Interest paid at maturity',
                       active: form.frequency === 'lumpsum',
-                      onClick: () => setForm({ ...form, frequency: 'lumpsum', interestType: 'flat', tenure: form.tenure || '6', interestRate: form.interestRate || '3', deductUpfront: false })
+                      onClick: () => setForm({ ...form, frequency: 'lumpsum', accountNo: suggestNextAccountNo('lumpsum'), interestType: 'flat', tenure: form.tenure || '6', interestRate: form.interestRate || '3', deductUpfront: false })
                     }
                   ].map((scheme) => (
                     <button
@@ -1057,7 +1107,10 @@ const [guarantors, setGuarantors] = useState<Guarantor[]>([{ ...emptyGuarantor }
                 {filteredLoans.map((l: Loan) => (
                   <tr key={l.id} onClick={() => router.push(`/dashboard/loans/${l.id}`)}
                     style={{ borderBottom: '1px solid #f3f4f6', cursor: 'pointer' }}>
-                    <td style={{ padding: '12px 16px', fontSize: '13px', color: '#1e40af', fontWeight: '600' }}>LN{1000 + l.id}</td>
+                    <td style={{ padding: '12px 16px', fontSize: '13px', color: '#1e40af', fontWeight: '600' }}>
+                      {l.accountNo || `LN${1000 + l.id}`}
+                      {l.accountNo && <span style={{ display: 'block', fontSize: '10.5px', color: '#6b7280', fontWeight: 500 }}>LN{1000 + l.id}</span>}
+                    </td>
                     <td style={{ padding: '12px 16px', fontSize: '13px', fontWeight: '500' }}>{l.customer?.name}</td>
                     <td style={{ padding: '12px 16px', fontSize: '13px' }}>{l.type}</td>
                     <td style={{ padding: '12px 16px', fontSize: '13px', fontWeight: '500' }}>{fmt(l.amount)}</td>
