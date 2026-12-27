@@ -278,7 +278,7 @@ const [guarantors, setGuarantors] = useState<Guarantor[]>([{ ...emptyGuarantor }
       }
       setShowForm(false);
       setForm(emptyForm);
-      setGuarantors([{ name: '', phone: '', aadhar: '', pan: '', relationship: '', type: 'guarantor' }]);
+      setGuarantors([{ ...emptyGuarantor }]);
       setHasGuarantor(false);
       fetchLoans();
     } catch (err) {
@@ -542,7 +542,7 @@ const [guarantors, setGuarantors] = useState<Guarantor[]>([{ ...emptyGuarantor }
                 </div>
                 <input
                   type="text"
-                  value={form.accountNo}
+                  value={form.accountNo ?? ''}
                   onChange={e => setForm({ ...form, accountNo: e.target.value.toUpperCase() })}
                   placeholder="e.g. STBD-80/26 or TBD-01/26"
                   style={{ ...inp, fontWeight: 700, color: '#1e40af' }}
@@ -816,7 +816,7 @@ const [guarantors, setGuarantors] = useState<Guarantor[]>([{ ...emptyGuarantor }
                       <input
                         type="number"
                         min={1}
-                        value={form.customEmiAmount}
+                        value={form.customEmiAmount ?? ''}
                         onChange={e => setForm({ ...form, customEmiAmount: e.target.value })}
                         placeholder={rawEmi > 0 ? String(Math.ceil(rawEmi / 10) * 10) : '100'}
                         style={{ width: '160px', padding: '7px 12px', border: '1.5px solid #2563eb', borderRadius: '8px', fontSize: '14px', fontWeight: 700, color: '#0f172a' }}
