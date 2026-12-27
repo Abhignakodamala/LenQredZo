@@ -114,6 +114,46 @@ const calculatePenalty = (emi: any, loan: any, today: Date): number => {
   return 0;
 };
 
+// Helper to build EMI schedule with configurable rounding step & difference mode
+const buildRoundedEmiSchedule = (
+  rawEmi: number,
+  tenure: number,
+  roundingStep: string,
+  customEmiAmount: number,
+  roundingMode: string
+): number[] => {
+  const count = Math.max(1, Math.round(tenure));
+  const exactRounded = Math.round(rawEmi);
+
+  let targetEmi = exactRounded;
+  if (roundingStep === '10') targetEmi = Math.ceil(rawEmi / 10) * 10;
+  else if (roundingStep === '50') targetEmi = Math.ceil(rawEmi / 50) * 50;
+  else if (roundingStep === '100') targetEmi = Math.ceil(rawEmi / 100) * 100;
+  else if (roundingStep === 'custom' && customEmiAmount > 0) targetEmi = Math.round(customEmiAmount);
+
+  if (roundingStep === 'none') {
+    return Array.from({ length: count }, () => exactRounded);
+  }
+
+  if (roundingMode === 'split_all') {
+    return Array.from({ length: count }, () => targetEmi);
+  }
+
+  // Default: 'adjust_last' — preserve original total repayable and adjust the final EMI
+  let remainingTotal = Math.round(rawEmi * count);
+  const schedule: number[] = [];
+  for (let i = 0; i < count; i++) {
+    if (i === count - 1) {
+      schedule.push(Math.max(0, remainingTotal));
+    } else {
+      const amt = Math.min(remainingTotal, targetEmi);
+      schedule.push(amt);
+      remainingTotal -= amt;
+    }
+  }
+  return schedule;
+};
+
 export const createLoan = async (req: any, res: Response) => {
   try {
     const companyId = req.user.companyId;
@@ -124,6 +164,9 @@ export const createLoan = async (req: any, res: Response) => {
       processingFee = 0, processingFeeType = 'percentage',
       penaltyType = 'none', penaltyValue = 0,
       roundEmi = false,
+      roundingStep = roundEmi ? '10' : 'none',
+      customEmiAmount = 0,
+      roundingMode = 'adjust_last',
       collectFirstInstallment = false,
       guarantors = []
     } = req.body;
@@ -153,7 +196,8 @@ export const createLoan = async (req: any, res: Response) => {
         interestRate, interestType, frequency,
         deductUpfront, tenure, status: 'active', companyId,
         processingFee: processingFeeAmount,
-        processingFeeType, penaltyType, penaltyValue, roundEmi
+        processingFeeType, penaltyType, penaltyValue,
+        roundEmi: roundingStep !== 'none' || Boolean(roundEmi)
       }
     });
 
@@ -161,18 +205,23 @@ export const createLoan = async (req: any, res: Response) => {
     const emis: any[] = [];
     if (frequency === 'lumpsum') {
       // CD (Lump-Sum / Bullet): single due on maturity date (after `tenure` months)
+      const bulletAmounts = buildRoundedEmiSchedule(emiAmount, 1, roundingStep, Number(customEmiAmount) || 0, roundingMode);
       emis.push({
         loanId: loan.id,
-        amount: Math.round(emiAmount),
+        amount: bulletAmounts[0],
         dueDate: getNextDueDate(startDate, tenure, 'monthly'),
         status: 'pending'
       });
-    } else if (roundEmi) {
-      const roundedEmi = Math.round(emiAmount);
-      const totalRepayable = Math.round(emiAmount * tenure);
+    } else {
+      const emiAmounts = buildRoundedEmiSchedule(
+        emiAmount,
+        tenure,
+        roundingStep,
+        Number(customEmiAmount) || 0,
+        roundingMode
+      );
       for (let i = 1; i <= tenure; i++) {
-        const isLast = i === tenure;
-        const thisAmount = isLast ? (totalRepayable - roundedEmi * (tenure - 1)) : roundedEmi;
+        const thisAmount = emiAmounts[i - 1];
         const offset = collectFirstInstallment ? i - 1 : i;
         const isFirstPaid = collectFirstInstallment && i === 1;
         emis.push({
@@ -181,18 +230,6 @@ export const createLoan = async (req: any, res: Response) => {
           dueDate: getNextDueDate(startDate, offset, frequency),
           status: isFirstPaid ? 'paid' : 'pending',
           paidAmount: isFirstPaid ? thisAmount : 0
-        });
-      }
-    } else {
-      for (let i = 1; i <= tenure; i++) {
-        const offset = collectFirstInstallment ? i - 1 : i;
-        const isFirstPaid = collectFirstInstallment && i === 1;
-        emis.push({
-          loanId: loan.id,
-          amount: emiAmount,
-          dueDate: getNextDueDate(startDate, offset, frequency),
-          status: isFirstPaid ? 'paid' : 'pending',
-          paidAmount: isFirstPaid ? emiAmount : 0
         });
       }
     }

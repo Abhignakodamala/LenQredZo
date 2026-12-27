@@ -56,6 +56,9 @@ type LoanForm = {
   penaltyType: string;
   penaltyValue: string;
   roundEmi: boolean;
+  roundingStep: 'none' | '10' | '50' | '100' | 'custom';
+  customEmiAmount: string;
+  roundingMode: 'adjust_last' | 'split_all';
   collectFirstInstallment: boolean;
 };
 
@@ -108,7 +111,9 @@ export default function LoansPage() {
     interestRate: '3', interestType: 'flat',
     frequency: 'monthly', tenure: '', deductUpfront: false,
     hasProcessingFee: false, processingFee: '', processingFeeType: 'percentage',
-    penaltyType: 'none', penaltyValue: '', roundEmi: false, collectFirstInstallment: false
+    penaltyType: 'none', penaltyValue: '', roundEmi: false,
+    roundingStep: 'none', customEmiAmount: '', roundingMode: 'adjust_last',
+    collectFirstInstallment: false
   };
   const [form, setForm] = useState<LoanForm>(emptyForm);
   const emptyGuarantor: Guarantor = {
@@ -233,7 +238,10 @@ const [guarantors, setGuarantors] = useState<Guarantor[]>([{ ...emptyGuarantor }
           processingFeeType: form.processingFeeType,
           penaltyType: form.penaltyType,
           penaltyValue: Number(form.penaltyValue) || 0,
-          roundEmi: form.roundEmi,
+          roundEmi: form.roundingStep !== 'none',
+          roundingStep: form.roundingStep,
+          customEmiAmount: form.roundingStep === 'custom' ? Number(form.customEmiAmount) || 0 : 0,
+          roundingMode: form.roundingMode,
           collectFirstInstallment: form.collectFirstInstallment,
           guarantors: validGuarantors
         })
@@ -275,18 +283,50 @@ const [guarantors, setGuarantors] = useState<Guarantor[]>([{ ...emptyGuarantor }
   const lbl: CSSProperties = { display: 'block', fontSize: '13px', fontWeight: 500, marginBottom: '4px', color: '#374151' };
 
   const p = Number(form.amount);
-  const emi = calcEMI();
+  const rawEmi = calcEMI();
   const pf = calcProcessingFee();
   const disbursed = calcDisbursed();
+  const tCount = Math.max(1, Number(form.tenure) || 1);
   const showPreview = p > 0 && Number(form.interestRate) > 0 && Number(form.tenure) > 0;
 
-  const totalRepayablePreview = form.frequency === 'lumpsum' ? emi : emi * Number(form.tenure);
+  const getTargetRoundedEmi = (base: number, step: LoanForm['roundingStep'], customStr: string) => {
+    if (!base) return 0;
+    if (step === '10') return Math.ceil(base / 10) * 10;
+    if (step === '50') return Math.ceil(base / 50) * 50;
+    if (step === '100') return Math.ceil(base / 100) * 100;
+    if (step === 'custom') return Number(customStr) > 0 ? Math.round(Number(customStr)) : Math.round(base);
+    return Math.round(base);
+  };
+
+  const targetRoundedEmi = getTargetRoundedEmi(rawEmi, form.roundingStep, form.customEmiAmount);
+  const emi = form.roundingStep === 'none' ? rawEmi : targetRoundedEmi;
+
+  // Compute exact preview schedule & final EMI
+  let lastEmiPreview = emi;
+  let totalRepayablePreview = form.frequency === 'lumpsum' ? emi : emi * tCount;
+  if (form.frequency !== 'lumpsum' && form.roundingStep !== 'none') {
+    if (form.roundingMode === 'adjust_last') {
+      const baseTotal = Math.round(rawEmi * tCount);
+      totalRepayablePreview = baseTotal;
+      lastEmiPreview = Math.max(0, baseTotal - emi * (tCount - 1));
+    } else {
+      lastEmiPreview = emi;
+      totalRepayablePreview = emi * tCount;
+    }
+  }
+
+  const emiDisplayValue = form.frequency === 'lumpsum'
+    ? fmt(emi)
+    : (form.roundingStep !== 'none' && form.roundingMode === 'adjust_last' && lastEmiPreview !== emi && tCount > 1)
+      ? `${fmt(emi)} (Last: ${fmt(lastEmiPreview)})`
+      : fmt(emi);
+
   const previewItems: SummaryItem[] = [
     { label: 'Loan Amount', value: fmt(p) },
     { label: 'Processing Fee', value: pf > 0 ? `- ${fmt(pf)}` : 'None', color: pf > 0 ? '#dc2626' : '#16a34a' },
     { label: 'Interest Deducted', value: form.deductUpfront ? `- ${fmt(calcTotalInterest())}` : 'On EMI', color: form.deductUpfront ? '#dc2626' : '#6b7280' },
     { label: 'Customer Receives', value: fmt(Math.max(0, disbursed)), color: '#16a34a', bold: true },
-    { label: form.frequency === 'lumpsum' ? 'Lump-Sum Due (At Maturity)' : 'EMI Amount', value: fmt(emi), bold: true },
+    { label: form.frequency === 'lumpsum' ? 'Lump-Sum Due (At Maturity)' : 'EMI Amount', value: emiDisplayValue, bold: true },
     { label: 'Total Repayable', value: fmt(totalRepayablePreview) },
     { label: 'Total Interest', value: fmt(calcTotalInterest()) },
     { label: 'Late Penalty', value: form.penaltyType === 'none' ? 'None' : form.penaltyType === 'fixed' ? `${form.penaltyValue} per EMI` : form.penaltyType === 'percentage' ? `${form.penaltyValue}% of EMI` : `${form.penaltyValue}/day` },
@@ -672,14 +712,121 @@ const [guarantors, setGuarantors] = useState<Guarantor[]>([{ ...emptyGuarantor }
                   </label>
                 </div>
 
-                <div style={{ gridColumn: '1 / -1' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', padding: '12px', background: '#f9fafb', borderRadius: '8px', border: '1px solid #e5e7eb' }}>
-                    <input type="checkbox" checked={form.roundEmi} onChange={e => setForm({ ...form, roundEmi: e.target.checked })} style={{ width: '16px', height: '16px', cursor: 'pointer' }} />
-                    <div>
-                      <p style={{ margin: 0, fontSize: '14px', fontWeight: '600' }}>Round EMI to clean ₹ amount</p>
-                      <p style={{ margin: 0, fontSize: '12px', color: '#6b7280' }}>e.g. ₹8,333 instead of ₹8,333.33 — last EMI adjusts</p>
+                <div style={{ gridColumn: '1 / -1', padding: '14px', background: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+                  <div style={{ marginBottom: '8px' }}>
+                    <p style={{ margin: 0, fontSize: '14px', fontWeight: '700', color: '#0f172a' }}>EMI Rounding Options</p>
+                    <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#64748b' }}>
+                      Pick a rounding step (e.g. ₹78 → ₹80 or ₹100) or enter your own custom EMI amount
+                    </p>
+                  </div>
+
+                  {/* Step 1: Rounding Mode Buttons */}
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: form.roundingStep !== 'none' ? '12px' : '0' }}>
+                    {[
+                      { id: 'none' as const, label: rawEmi > 0 ? `Exact (${fmt(rawEmi)})` : 'Exact (No Rounding)' },
+                      { id: '10' as const, label: rawEmi > 0 ? `Round to ₹10 (${fmt(Math.ceil(rawEmi / 10) * 10)})` : 'Round to ₹10' },
+                      { id: '50' as const, label: rawEmi > 0 ? `Round to ₹50 (${fmt(Math.ceil(rawEmi / 50) * 50)})` : 'Round to ₹50' },
+                      { id: '100' as const, label: rawEmi > 0 ? `Round to ₹100 (${fmt(Math.ceil(rawEmi / 100) * 100)})` : 'Round to ₹100' },
+                      { id: 'custom' as const, label: 'Custom EMI (₹)' },
+                    ].map((opt) => {
+                      const active = form.roundingStep === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setForm({
+                            ...form,
+                            roundingStep: opt.id,
+                            roundEmi: opt.id !== 'none',
+                            customEmiAmount: opt.id === 'custom' && !form.customEmiAmount && rawEmi > 0 ? String(Math.ceil(rawEmi / 10) * 10) : form.customEmiAmount
+                          })}
+                          style={{
+                            padding: '7px 14px',
+                            borderRadius: '8px',
+                            border: active ? '2px solid #1e40af' : '1px solid #cbd5e1',
+                            background: active ? '#eff6ff' : '#ffffff',
+                            color: active ? '#1e40af' : '#334155',
+                            fontSize: '12.5px',
+                            fontWeight: active ? 700 : 600,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Custom Rounding Amount Input */}
+                  {form.roundingStep === 'custom' && (
+                    <div style={{ marginBottom: '12px', display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                      <label style={{ fontSize: '12.5px', fontWeight: 700, color: '#1e3a8a' }}>
+                        Enter Rounded EMI Amount (₹):
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={form.customEmiAmount}
+                        onChange={e => setForm({ ...form, customEmiAmount: e.target.value })}
+                        placeholder={rawEmi > 0 ? String(Math.ceil(rawEmi / 10) * 10) : '100'}
+                        style={{ width: '160px', padding: '7px 12px', border: '1.5px solid #2563eb', borderRadius: '8px', fontSize: '14px', fontWeight: 700, color: '#0f172a' }}
+                      />
                     </div>
-                  </label>
+                  )}
+
+                  {/* Step 2: How to handle the rounding difference */}
+                  {form.roundingStep !== 'none' && form.frequency !== 'lumpsum' && (
+                    <div style={{ paddingTop: '10px', borderTop: '1px dashed #cbd5e1' }}>
+                      <p style={{ margin: '0 0 8px', fontSize: '12px', fontWeight: 700, color: '#334155' }}>
+                        How should the rounded difference be handled?
+                      </p>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                        <button
+                          type="button"
+                          onClick={() => setForm({ ...form, roundingMode: 'adjust_last' })}
+                          style={{
+                            textAlign: 'left',
+                            padding: '10px 12px',
+                            borderRadius: '8px',
+                            border: form.roundingMode === 'adjust_last' ? '2px solid #1e40af' : '1px solid #cbd5e1',
+                            background: form.roundingMode === 'adjust_last' ? '#dbeafe' : '#ffffff',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          <div style={{ fontSize: '12.5px', fontWeight: 700, color: form.roundingMode === 'adjust_last' ? '#1e40af' : '#111827' }}>
+                            Adjust in Last EMI
+                          </div>
+                          <div style={{ fontSize: '11px', color: '#475569', marginTop: '2px' }}>
+                            {rawEmi > 0 && tCount > 1
+                              ? `First ${tCount - 1} EMIs: ${fmt(targetRoundedEmi)} · Final EMI: ${fmt(Math.max(0, Math.round(rawEmi * tCount) - targetRoundedEmi * (tCount - 1)))}`
+                              : 'Final installment absorbs difference (exact total)'}
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setForm({ ...form, roundingMode: 'split_all' })}
+                          style={{
+                            textAlign: 'left',
+                            padding: '10px 12px',
+                            borderRadius: '8px',
+                            border: form.roundingMode === 'split_all' ? '2px solid #1e40af' : '1px solid #cbd5e1',
+                            background: form.roundingMode === 'split_all' ? '#dbeafe' : '#ffffff',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          <div style={{ fontSize: '12.5px', fontWeight: 700, color: form.roundingMode === 'split_all' ? '#1e40af' : '#111827' }}>
+                            Split / Apply to All EMIs
+                          </div>
+                          <div style={{ fontSize: '11px', color: '#475569', marginTop: '2px' }}>
+                            {rawEmi > 0
+                              ? `All ${tCount} EMIs: ${fmt(targetRoundedEmi)} each (Total: ${fmt(targetRoundedEmi * tCount)})`
+                              : 'Every installment uses the rounded amount equally'}
+                          </div>
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div style={{ gridColumn: '1 / -1' }}>
