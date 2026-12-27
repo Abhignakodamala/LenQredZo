@@ -36,10 +36,16 @@ export default function CustomerSearchSelect({
     return () => document.removeEventListener('mousedown', handler);
   }, []);
 
-  const filtered = customers.filter(c =>
-    c.name.toLowerCase().includes(query.toLowerCase()) ||
-    (c.phone || '').includes(query)
-  );
+  const trimmedQuery = query.trim().toLowerCase();
+  const isDigitQuery = /^\d+$/.test(trimmedQuery);
+  const filtered = !trimmedQuery
+    ? customers
+    : customers.filter(c => {
+        if (isDigitQuery) {
+          return (c.phone || '').replace(/\D/g, '').includes(trimmedQuery);
+        }
+        return c.name.trim().toLowerCase().startsWith(trimmedQuery);
+      });
 
   const inputStyle: CSSProperties = {
     width: '100%',
