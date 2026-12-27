@@ -276,11 +276,11 @@ const [guarantors, setGuarantors] = useState<Guarantor[]>([{ ...emptyGuarantor }
         setSaving(false);
         return;
       }
+      await fetchLoans();
       setShowForm(false);
       setForm(emptyForm);
       setGuarantors([{ ...emptyGuarantor }]);
       setHasGuarantor(false);
-      fetchLoans();
     } catch (err) {
       console.error(err);
       setFormError('Server error. Please make sure you are logged in and try again.');
