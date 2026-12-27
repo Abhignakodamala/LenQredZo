@@ -123,7 +123,7 @@ export default function Dashboard() {
 
   const sendWhatsAppCloudMessage = async () => {
     const rawPhone = editingPhone || msgModal?.phone;
-    if (!rawPhone) {
+    if (!msgModal || !rawPhone) {
       window.alert('Please enter a valid 10-digit mobile number first.');
       return;
     }
