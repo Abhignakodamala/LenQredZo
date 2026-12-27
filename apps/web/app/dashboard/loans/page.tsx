@@ -532,13 +532,9 @@ const [guarantors, setGuarantors] = useState<Guarantor[]>([{ ...emptyGuarantor }
               <div style={{ gridColumn: '1 / -1' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
                   <label style={lbl}>A/c. No. (Custom Book Number)</label>
-                  <button
-                    type="button"
-                    onClick={() => setForm({ ...form, accountNo: suggestNextAccountNo(form.frequency) })}
-                    style={{ background: 'none', border: 'none', color: '#1e40af', fontSize: '11.5px', fontWeight: 600, cursor: 'pointer', textDecoration: 'underline', padding: 0 }}
-                  >
-                    Auto-suggest next ({suggestNextAccountNo(form.frequency)})
-                  </button>
+                  <span style={{ fontSize: '11px', color: '#6b7280' }}>
+                    Auto-set per scheme ({getSchemePrefix(form.frequency)} · Editable)
+                  </span>
                 </div>
                 <input
                   type="text"
@@ -689,7 +685,14 @@ const [guarantors, setGuarantors] = useState<Guarantor[]>([{ ...emptyGuarantor }
 
                 <div>
                   <label style={lbl}>Repayment Frequency</label>
-                  <select value={form.frequency} onChange={e => setForm({ ...form, frequency: e.target.value })} style={inp}>
+                  <select
+                    value={form.frequency}
+                    onChange={e => {
+                      const nextFreq = e.target.value;
+                      setForm({ ...form, frequency: nextFreq, accountNo: suggestNextAccountNo(nextFreq) });
+                    }}
+                    style={inp}
+                  >
                   <option value="daily">Daily (TBD)</option>
                   <option value="weekly">Weekly (TBD - 4 wks = 1 mo)</option>
                   <option value="monthly">Monthly EMI (STBD)</option>
