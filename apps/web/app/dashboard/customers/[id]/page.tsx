@@ -5,6 +5,7 @@ import Sidebar from '@/components/Sidebar';
 import BankAccountCard from '@/components/BankAccountCard';
 import CustomerPassbookModal from '@/components/CustomerPassbookModal';
 import { API_URL } from '@/lib/api';
+import { buildInAppWhatsAppPath } from '@/lib/whatsapp';
 
 type CustomerDoc = {
   id: number;
@@ -439,10 +440,15 @@ export default function CustomerDetailPage() {
               </a>
             )}
             {customer.phone && (
-              <a
-                href={`https://wa.me/91${customer.phone.replace(/\D/g, '').replace(/^91/, '')}?text=Dear%20${encodeURIComponent(customer.name)},%20greetings%20from%20LenQredzo.%20This%20is%20regarding%20your%20loan%20account.`}
-                target="_blank"
-                rel="noreferrer"
+              <button
+                type="button"
+                onClick={() => router.push(buildInAppWhatsAppPath({
+                  customerId: customer.id,
+                  name: customer.name,
+                  phone: customer.phone,
+                  text: `Dear ${customer.name}, greetings from LenQredzo. This is regarding your loan account.`,
+                  messageType: 'custom'
+                }))}
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -454,11 +460,11 @@ export default function CustomerDetailPage() {
                   borderRadius: '8px',
                   fontSize: '13px',
                   fontWeight: 600,
-                  textDecoration: 'none'
+                  cursor: 'pointer'
                 }}
               >
                 💬 WhatsApp Message
-              </a>
+              </button>
             )}
             {(customer.address || customer.street || customer.city) && (
               <a

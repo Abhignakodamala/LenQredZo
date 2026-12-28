@@ -1,6 +1,8 @@
 'use client';
 import React, { useState, useMemo } from 'react';
+import { useRouter } from 'next/navigation';
 import { API_URL } from '@/lib/api';
+import { buildInAppWhatsAppPath } from '@/lib/whatsapp';
 
 type CustomerPassbookModalProps = {
   customer: any;
@@ -22,6 +24,7 @@ type LedgerTx = {
 };
 
 export default function CustomerPassbookModal({ customer, onClose }: CustomerPassbookModalProps) {
+  const router = useRouter();
   const [selectedLoanId, setSelectedLoanId] = useState<string>('all');
   const [dateFilter, setDateFilter] = useState<string>('all');
 
@@ -229,21 +232,26 @@ export default function CustomerPassbookModal({ customer, onClose }: CustomerPas
   };
 
   const handleWhatsAppShare = () => {
-    const text = `*LEGAL ACCOUNT STATEMENT / PASSBOOK (KHATA)*%0A` +
-      `*Lender:* ${companyName} (${branchName})%0A` +
-      `*Borrower:* ${customer.name} (ID: #${customer.id})%0A` +
-      `*Statement Ref:* ${soaNumber}%0A%0A` +
-      `📊 *Financial Summary:*%0A` +
-      `• Total Loans Taken: ${loans.length}%0A` +
-      `• Total Borrowed / Charges: ${fmt(totalDebits)}%0A` +
-      `• Total Amount Repaid: ${fmt(totalCredits)}%0A` +
-      `• *Current Net Outstanding:* ${fmt(currentOutstanding)}%0A` +
-      `• Account Status: ${currentOutstanding === 0 ? '✅ NIL OUTSTANDING (FULL SETTLED)' : '⏳ ACTIVE BALANCE DUE'}%0A%0A` +
-      `Detailed official statement available at branch counter or online portal.%0A_Generated via LenQredzo Core System._`;
+    const text = `*LEGAL ACCOUNT STATEMENT / PASSBOOK (KHATA)*\n` +
+      `*Lender:* ${companyName} (${branchName})\n` +
+      `*Borrower:* ${customer.name} (ID: #${customer.id})\n` +
+      `*Statement Ref:* ${soaNumber}\n\n` +
+      `📊 *Financial Summary:*\n` +
+      `• Total Loans Taken: ${loans.length}\n` +
+      `• Total Borrowed / Charges: ${fmt(totalDebits)}\n` +
+      `• Total Amount Repaid: ${fmt(totalCredits)}\n` +
+      `• *Current Net Outstanding:* ${fmt(currentOutstanding)}\n` +
+      `• Account Status: ${currentOutstanding === 0 ? '✅ NIL OUTSTANDING (FULL SETTLED)' : '⏳ ACTIVE BALANCE DUE'}\n\n` +
+      `Detailed official statement available at branch counter or online portal.\n_Generated via LenQredzo Core System._`;
 
-    const phone = customer.phone?.replace(/[^0-9]/g, '') || '';
-    const cleanPhone = phone.startsWith('91') ? phone : `91${phone}`;
-    window.open(`https://api.whatsapp.com/send?phone=${cleanPhone}&text=${text}`, '_blank');
+    router.push(buildInAppWhatsAppPath({
+      customerId: customer.id,
+      name: customer.name,
+      phone: customer.phone,
+      text,
+      messageType: 'custom'
+    }));
+    onClose();
   };
 
   return (

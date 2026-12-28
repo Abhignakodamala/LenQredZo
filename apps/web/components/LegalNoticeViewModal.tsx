@@ -1,5 +1,7 @@
 'use client';
 import React from 'react';
+import { useRouter } from 'next/navigation';
+import { buildInAppWhatsAppPath } from '@/lib/whatsapp';
 
 interface LegalNoticeViewModalProps {
   notice: any;
@@ -25,6 +27,7 @@ function numberToWordsINR(num: number): string {
 }
 
 export default function LegalNoticeViewModal({ notice, onClose }: LegalNoticeViewModalProps) {
+  const router = useRouter();
   if (!notice) return null;
 
   const fmt = (n?: number) => '₹' + Number(n || 0).toLocaleString('en-IN');
@@ -39,10 +42,14 @@ export default function LegalNoticeViewModal({ notice, onClose }: LegalNoticeVie
 
   const handleSendWhatsAppNotice = () => {
     const msg = `*STATUTORY LEGAL DEMAND NOTICE*\n\nRef: ${notice.noticeRefNo}\nDate: ${fmtDate(notice.issuedAt)}\n\nTo: *${borrower.name}*\n\nPlease take notice that under instructions from my client *${client.companyName}*, this Statutory Demand Notice is hereby served upon you under *${notice.primaryStatute || notice.legalAct}* regarding default and dishonour on Loan Ref *${notice.loanDetails?.loanRef}*.\n\n• Overdue Dues Claimed: *${fmt(totalClaim)}*\n• Instrument Ref: *${defaultDetails.instrumentNumber || '—'}*\n• Dishonour Reason: *${defaultDetails.dishonourReason}*\n\n⚠️ *15-DAY MANDATORY CURE PERIOD:*\nYou are hereby called upon to pay the entire outstanding sum of *${fmt(totalClaim)}* within *${notice.curePeriodDays || 15} days* of this notice. Failure to do so shall compel my client to institute criminal proceedings under Section 138 NI Act / Section 25 PSS Act and Section 420 of IPC.\n\n— Issued by:\n*${advocate.name}*, Advocate\nBar Reg: ${advocate.barEnrollmentNo}\nChambers: ${advocate.address}`;
-    const cleanPhone = String(borrower.phone || '').replace(/\D/g, '');
-    const phoneWithCountry = cleanPhone.length === 10 ? '91' + cleanPhone : cleanPhone;
-    const waUrl = `https://web.whatsapp.com/send?phone=${phoneWithCountry}&text=${encodeURIComponent(msg)}`;
-    window.open(waUrl, '_blank');
+    router.push(buildInAppWhatsAppPath({
+      name: borrower.name,
+      phone: borrower.phone,
+      loanId: notice.loanDetails?.loanRef,
+      text: msg,
+      messageType: 'alert'
+    }));
+    onClose();
   };
 
   return (

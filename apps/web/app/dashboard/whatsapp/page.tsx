@@ -1,8 +1,10 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Sidebar from '@/components/Sidebar';
 import { API_URL } from '@/lib/api';
+import { normalizePhone10 } from '@/lib/whatsapp';
 import WhatsAppDueReminderModal from '@/components/WhatsAppDueReminderModal';
 import WhatsAppBotConsoleModal from '@/components/WhatsAppBotConsoleModal';
 import {
@@ -331,12 +333,22 @@ const FIGMA_CONTACTS: ChatContact[] = [
   }
 ];
 
-export default function WhatsAppHubPage() {
+function WhatsAppHubContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const qCustomerId = searchParams?.get('customerId') || '';
+  const qPhone = searchParams?.get('phone') || '';
+  const qName = searchParams?.get('name') || '';
+  const qLoanId = searchParams?.get('loanId') || '';
+  const qText = searchParams?.get('text') || '';
+  const qType = searchParams?.get('type') || '';
+
   const [contacts, setContacts] = useState<ChatContact[]>(FIGMA_CONTACTS);
   const [selectedContact, setSelectedContact] = useState<ChatContact>(FIGMA_CONTACTS[0]);
   const [activeFilter, setActiveFilter] = useState<'all' | 'unread' | 'groups'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [inputText, setInputText] = useState('');
+  const [pendingMessageType, setPendingMessageType] = useState<string>('custom');
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showAdvanceModal, setShowAdvanceModal] = useState(false);
   const [showBotModal, setShowBotModal] = useState(false);
@@ -356,6 +368,64 @@ export default function WhatsAppHubPage() {
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [selectedContact.conversation]);
+
+  // Pre-fill message text/type whenever opened via another screen in the app
+  useEffect(() => {
+    if (qText) setInputText(qText);
+    if (qType) setPendingMessageType(qType);
+  }, [qText, qType]);
+
+  // Load real WhatsApp message history from backend whenever a real borrower is selected
+  useEffect(() => {
+    if (!selectedContact?.id?.startsWith('real_')) return;
+    const realId = Number(selectedContact.id.replace('real_', ''));
+    if (!Number.isInteger(realId) || realId <= 0) return;
+
+    const token = localStorage.getItem('token');
+    if (!token) return;
+
+    fetch(`${API_URL}/api/whatsapp/messages/${realId}`, {
+      headers: { Authorization: `Bearer ${token}` }
+    })
+      .then(r => (r.ok ? r.json() : null))
+      .then(rows => {
+        if (!Array.isArray(rows)) return;
+        const mapped: ChatMessage[] = rows.map((m: any) => ({
+          id: `db_${m.id}`,
+          sender: m.direction === 'received' ? 'borrower' : 'agent',
+          text: m.message,
+          time: new Date(m.sentAt || m.createdAt).toLocaleTimeString('en-IN', {
+            hour: '2-digit',
+            minute: '2-digit'
+          }),
+          status: m.status === 'read' ? 'read' : m.status === 'delivered' ? 'delivered' : 'sent'
+        }));
+        const last = mapped[mapped.length - 1];
+        setSelectedContact(prev =>
+          prev.id === `real_${realId}`
+            ? {
+                ...prev,
+                conversation: mapped,
+                lastMessage: last ? last.text : prev.lastMessage,
+                lastTime: last ? last.time : prev.lastTime
+              }
+            : prev
+        );
+        setContacts(prev =>
+          prev.map(c =>
+            c.id === `real_${realId}`
+              ? {
+                  ...c,
+                  conversation: mapped,
+                  lastMessage: last ? last.text : c.lastMessage,
+                  lastTime: last ? last.time : c.lastTime
+                }
+              : c
+          )
+        );
+      })
+      .catch(() => {});
+  }, [selectedContact.id]);
 
   // Load real backend WhatsApp settings and customers if present
   useEffect(() => {
@@ -380,49 +450,86 @@ export default function WhatsAppHubPage() {
     })
       .then(r => r.ok ? r.json() : null)
       .then(backendCusts => {
-        if (Array.isArray(backendCusts) && backendCusts.length > 0) {
-          const realFormatted: ChatContact[] = backendCusts.map((c: any, idx: number) => ({
-            id: `real_${c.id}`,
-            name: c.name,
-            phone: c.phone || '+91 98000 00000',
-            customerId: `CUS-${1000 + c.id}`,
-            lastMessage: 'Borrower registered in database.',
-            lastTime: 'Active',
+        const realFormatted: ChatContact[] = Array.isArray(backendCusts)
+          ? backendCusts.map((c: any) => ({
+              id: `real_${c.id}`,
+              name: c.name,
+              phone: c.phone || '+91 98000 00000',
+              customerId: `CUS-${1000 + c.id}`,
+              lastMessage: 'Borrower registered in database.',
+              lastTime: 'Active',
+              unreadCount: 0,
+              online: true,
+              isDemo: false,
+              kycStatus: (c.kycStatus === 'verified' ? 'Verified' : 'Pending') as any,
+              creditScore: c.cibilScore || 720,
+              riskLevel: 'Low',
+              activeLoans: c.loans?.length || 1,
+              totalOutstanding: c.loans?.[0]?.amount ? `₹${Number(c.loans[0].amount).toLocaleString('en-IN')}` : '₹0',
+              nextEmiDate: c.loans?.[0]?.emis?.[0]?.dueDate ? new Date(c.loans[0].emis[0].dueDate).toLocaleDateString('en-IN') : 'No Due',
+              loanId: c.loans?.[0] ? `LN${1000 + c.loans[0].id}` : `CUS-${1000 + c.id}`,
+              loanAmount: c.loans?.[0]?.amount ? `₹${Number(c.loans[0].amount).toLocaleString('en-IN')}` : '₹0',
+              disbursedAmount: c.loans?.[0]?.amount ? `₹${Number(c.loans[0].amount).toLocaleString('en-IN')}` : '₹0',
+              loanStatus: 'Active',
+              recentActivity: [
+                { type: 'payment', title: 'Account Verified', details: c.phone || 'Phone verified', time: 'Active' }
+              ],
+              conversation: []
+            }))
+          : [];
+
+        // Match URL deep-link target by customerId or phone
+        const targetPhone10 = normalizePhone10(qPhone);
+        let matchedTarget = realFormatted.find(c =>
+          (qCustomerId && c.id === `real_${qCustomerId}`) ||
+          (targetPhone10 && normalizePhone10(c.phone) === targetPhone10)
+        );
+
+        let allContacts = [...realFormatted, ...FIGMA_CONTACTS];
+        if (!matchedTarget && (qPhone || qName || qText)) {
+          const adHoc: ChatContact = {
+            id: `linked_${Date.now()}`,
+            name: qName || (targetPhone10 ? `+91 ${targetPhone10}` : 'Borrower Broadcast'),
+            phone: targetPhone10 ? `+91 ${targetPhone10}` : 'No number provided',
+            customerId: qCustomerId ? `CUS-${1000 + Number(qCustomerId)}` : 'DIRECT',
+            lastMessage: 'Opened from LenQredzo CRM',
+            lastTime: 'Ready',
             unreadCount: 0,
             online: true,
             isDemo: false,
-            kycStatus: (c.kycStatus === 'verified' ? 'Verified' : 'Pending') as any,
-            creditScore: c.cibilScore || 720,
+            kycStatus: 'Verified',
+            creditScore: 720,
             riskLevel: 'Low',
-            activeLoans: c.loans?.length || 1,
-            totalOutstanding: c.loans?.[0]?.amount ? `₹${Number(c.loans[0].amount).toLocaleString('en-IN')}` : '₹0',
-            nextEmiDate: c.loans?.[0]?.emis?.[0]?.dueDate ? new Date(c.loans[0].emis[0].dueDate).toLocaleDateString('en-IN') : 'No Due',
-            loanId: c.loans?.[0] ? `LN${1000 + c.loans[0].id}` : `CUS-${1000 + c.id}`,
-            loanAmount: c.loans?.[0]?.amount ? `₹${Number(c.loans[0].amount).toLocaleString('en-IN')}` : '₹0',
-            disbursedAmount: c.loans?.[0]?.amount ? `₹${Number(c.loans[0].amount).toLocaleString('en-IN')}` : '₹0',
+            activeLoans: 1,
+            totalOutstanding: '—',
+            nextEmiDate: '—',
+            loanId: qLoanId ? (String(qLoanId).startsWith('LN') ? qLoanId : `LN${1000 + Number(qLoanId)}`) : 'DIRECT',
+            loanAmount: '—',
+            disbursedAmount: '—',
             loanStatus: 'Active',
             recentActivity: [
-              { type: 'payment', title: 'Account Verified', details: c.phone || 'Phone verified', time: 'Active' }
+              { type: 'message', title: 'Draft Prepared', details: 'Ready to send inside LenQredzo', time: 'Now' }
             ],
-            conversation: [
-              {
-                id: `msg_init_${c.id}`,
-                sender: 'agent',
-                text: `Hello ${c.name}, welcome to our finance platform. How can we assist you today?`,
-                time: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
-                status: 'read'
-              }
-            ]
-          }));
+            conversation: []
+          };
+          allContacts = [adHoc, ...allContacts];
+          matchedTarget = adHoc;
+        }
 
-          // Place real customers first
-          setContacts([...realFormatted, ...FIGMA_CONTACTS]);
-          setSelectedContact(realFormatted[0]);
-          setHideDemoContacts(true); // Default to clean view with real customers
+        if (allContacts.length > 0) {
+          setContacts(allContacts);
+          if (matchedTarget) {
+            setSelectedContact(matchedTarget);
+          } else if (realFormatted.length > 0) {
+            setSelectedContact(realFormatted[0]);
+          }
+          if (realFormatted.length > 0 || matchedTarget) {
+            setHideDemoContacts(true);
+          }
         }
       })
       .catch(() => {});
-  }, []);
+  }, [qCustomerId, qPhone, qName, qLoanId, qText]);
 
   const showToast = (msg: string) => {
     setToastNotice(msg);
@@ -516,12 +623,17 @@ export default function WhatsAppHubPage() {
       conversation: [...prev.conversation, newMsg]
     }));
 
+    const msgTypeToSend = pendingMessageType || 'custom';
     setInputText('');
+    setPendingMessageType('custom');
 
     // If Meta API is configured, forward to backend and report real delivery outcome
     if (isMetaConfigured) {
       try {
         const token = localStorage.getItem('token');
+        const realCustomerId = selectedContact.id?.startsWith('real_')
+          ? Number(selectedContact.id.replace('real_', ''))
+          : undefined;
         const res = await fetch(`${API_URL}/api/whatsapp/send`, {
           method: 'POST',
           headers: {
@@ -529,11 +641,11 @@ export default function WhatsAppHubPage() {
             Authorization: `Bearer ${token}`
           },
           body: JSON.stringify({
-            customer_id: Number.isFinite(Number(selectedContact.id)) ? Number(selectedContact.id) : undefined,
+            customer_id: Number.isInteger(realCustomerId) ? realCustomerId : undefined,
             customer_phone: selectedContact.phone,
             customer_name: selectedContact.name,
             custom_message: newMsg.text,
-            message_type: 'custom'
+            message_type: msgTypeToSend
           })
         });
         const data = await res.json().catch(() => ({}));
@@ -943,9 +1055,8 @@ export default function WhatsAppHubPage() {
                           <button
                             onClick={() => {
                               const payUrl = `/dashboard/collections?search=${encodeURIComponent(selectedContact.name)}`;
-                              window.open(payUrl, '_blank');
-                              navigator.clipboard?.writeText(`https://pay.lenqredzo.com/l/${msg.reminderData?.loanId}`);
-                              showToast('✓ Opening Payment Gateway & Link copied!');
+                              navigator.clipboard?.writeText(`${window.location.origin}/pay/${msg.reminderData?.loanId?.replace(/\D/g, '') || ''}`);
+                              router.push(payUrl);
                             }}
                             className="flex-1 py-1.5 px-3 bg-[#128C7E] hover:bg-[#075E54] text-white rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer"
                           >
@@ -954,8 +1065,7 @@ export default function WhatsAppHubPage() {
                           </button>
                           <button
                             onClick={() => {
-                              window.open('/dashboard/customers', '_blank');
-                              showToast('Opening Customer Account Statement');
+                              router.push('/dashboard/customers');
                             }}
                             className="py-1.5 px-3 bg-white/90 hover:bg-white text-slate-700 border border-slate-300/70 rounded-lg text-xs font-bold transition-all cursor-pointer"
                           >
@@ -1427,5 +1537,13 @@ export default function WhatsAppHubPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function WhatsAppHubPage() {
+  return (
+    <Suspense fallback={<div className="flex h-screen items-center justify-center text-sm text-slate-500">Loading WhatsApp Workspace...</div>}>
+      <WhatsAppHubContent />
+    </Suspense>
   );
 }

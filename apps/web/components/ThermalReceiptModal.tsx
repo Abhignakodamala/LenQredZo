@@ -1,6 +1,8 @@
 'use client';
 import React, { useRef } from 'react';
+import { useRouter } from 'next/navigation';
 import { API_URL } from '@/lib/api';
+import { buildInAppWhatsAppPath } from '@/lib/whatsapp';
 
 export interface ThermalReceiptModalProps {
   receipt: {
@@ -26,6 +28,7 @@ export interface ThermalReceiptModalProps {
 }
 
 export default function ThermalReceiptModal({ receipt, onClose }: ThermalReceiptModalProps) {
+  const router = useRouter();
   const printRef = useRef<HTMLDivElement>(null);
 
   const fmt = (n?: number) => '₹' + Number(n || 0).toLocaleString('en-IN');
@@ -83,10 +86,14 @@ export default function ThermalReceiptModal({ receipt, onClose }: ThermalReceipt
       `--------------------------------\n` +
       `_Thank you for your timely repayment!_`;
 
-    const encoded = encodeURIComponent(text);
-    const cleanPhone = phone.replace(/\D/g, '').slice(-10);
-    const url = cleanPhone ? `https://wa.me/91${cleanPhone}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
-    window.open(url, '_blank');
+    router.push(buildInAppWhatsAppPath({
+      name: borrower,
+      phone,
+      loanId: loanRef,
+      text,
+      messageType: 'receipt'
+    }));
+    onClose();
   };
 
   return (

@@ -1,11 +1,14 @@
 'use client';
 import { useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import Sidebar from '@/components/Sidebar';
 import { API_URL } from '@/lib/api';
+import { buildInAppWhatsAppPath } from '@/lib/whatsapp';
 import { getAuthUser, type AuthUser } from '@/lib/authUser';
 import LogFieldVisitModal from '@/components/LogFieldVisitModal';
 
 export default function FieldVisitsPage() {
+  const router = useRouter();
   const [me, setMe] = useState<AuthUser | null>(null);
   const [visits, setVisits] = useState<any[]>([]);
   const [ptps, setPtps] = useState<any[]>([]);
@@ -486,9 +489,13 @@ export default function FieldVisitsPage() {
                                 <button
                                   onClick={() => {
                                     const msg = `Dear ${p.customerName},\n\nFriendly reminder regarding your loan payment promise of ${fmt(p.ptpAmount)} scheduled for ${fmtDate(p.ptpDate)} with LenQredzo Capital.\n\nPlease keep the amount ready or pay online to maintain an active credit score.\n\nThank you!`;
-                                    const clean = String(p.customerPhone).replace(/\D/g, '');
-                                    const phone = clean.length === 10 ? '91' + clean : clean;
-                                    window.open(`https://web.whatsapp.com/send?phone=${phone}&text=${encodeURIComponent(msg)}`, '_blank');
+                                    router.push(buildInAppWhatsAppPath({
+                                      name: p.customerName,
+                                      phone: p.customerPhone,
+                                      loanId: p.loanRef,
+                                      text: msg,
+                                      messageType: 'pending_emi'
+                                    }));
                                   }}
                                   style={{
                                     background: '#25d366',

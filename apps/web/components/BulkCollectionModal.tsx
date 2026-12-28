@@ -1,6 +1,8 @@
 'use client';
 import React, { useState, useMemo } from 'react';
+import { useRouter } from 'next/navigation';
 import { API_URL } from '@/lib/api';
+import { buildInAppWhatsAppPath } from '@/lib/whatsapp';
 
 export interface BulkCollectionModalProps {
   emis: any[];
@@ -33,6 +35,7 @@ export default function BulkCollectionModal({
   onSuccess,
   onClose
 }: BulkCollectionModalProps) {
+  const router = useRouter();
   // Filter states
   const [filterType, setFilterType] = useState<'all' | 'due_today' | 'overdue' | 'daily' | 'weekly' | 'monthly'>('all');
   const [search, setSearch] = useState('');
@@ -261,17 +264,16 @@ export default function BulkCollectionModal({
     }
   };
 
-  // WhatsApp share link for batch voucher
-  const getWhatsAppShareUrl = () => {
+  // In-app WhatsApp summary text for batch voucher
+  const getWhatsAppShareText = () => {
     if (!batchVoucher) return '';
-    const text = `*LenQredzo Capital - Batch Collection Settlement Voucher*\n` +
+    return `*LenQredzo Capital - Batch Collection Settlement Voucher*\n` +
       `*Batch Ref:* ${batchVoucher.batchVoucherNumber}\n` +
       `*Total Collected:* ${fmt(batchVoucher.totalAmountCollected)}\n` +
       `*Accounts Settled:* ${batchVoucher.totalProcessed} Loans\n` +
       `*Payment Mode:* ${(batchVoucher.method || 'cash').toUpperCase()}\n` +
       `*Date:* ${fmtDateTime(batchVoucher.collectedAt)}\n\n` +
       `All individual EMI ledgers have been credited and verified.`;
-    return `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
   };
 
   return (
@@ -342,25 +344,31 @@ export default function BulkCollectionModal({
                 >
                   🖨️ Print Voucher
                 </button>
-                <a
-                  href={getWhatsAppShareUrl()}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                <button
+                  type="button"
+                  onClick={() => {
+                    router.push(buildInAppWhatsAppPath({
+                      text: getWhatsAppShareText(),
+                      messageType: 'receipt'
+                    }));
+                    onClose();
+                  }}
                   style={{
                     background: '#25D366',
                     color: 'white',
-                    textDecoration: 'none',
+                    border: 'none',
                     padding: '8px 14px',
                     borderRadius: '8px',
                     fontSize: '12px',
                     fontWeight: 600,
+                    cursor: 'pointer',
                     display: 'flex',
                     alignItems: 'center',
                     gap: '6px'
                   }}
                 >
-                  📱 Share via WhatsApp
-                </a>
+                  📱 Send in App WhatsApp
+                </button>
                 <button
                   onClick={onClose}
                   style={{

@@ -4,6 +4,7 @@ import { useParams, useRouter} from 'next/navigation';
 import Sidebar from '@/components/Sidebar';
 import { getAuthUser } from '@/lib/authUser';
 import { API_URL } from '@/lib/api';
+import { buildInAppWhatsAppPath } from '@/lib/whatsapp';
 import Script from 'next/script';
 import SanctionLetterModal from '@/components/SanctionLetterModal';
 import NocModal from '@/components/NocModal';
@@ -276,13 +277,15 @@ export default function LoanDetailPage() {
           `✅ WhatsApp message delivered automatically to ${data.customerName} (${data.phone})!\n\nPayment Link:\n${data.paymentLink}\n\n(Link is also copied to your clipboard as backup)`
         );
       } else {
-        // 3. In-built WhatsApp launch (Free 1-click WhatsApp Web / App)
-        const waUrl = `https://web.whatsapp.com/send?phone=${data.phone}&text=${encodeURIComponent(data.formattedMessage)}`;
-        window.open(waUrl, '_blank');
-
-        alert(
-          `✅ Payment Link Generated!\n\n• Opening WhatsApp with the pre-filled message and UPI link.\n• The payment link has also been copied to your clipboard as a backup:\n${data.paymentLink}`
-        );
+        // 3. Route into LenQredzo's built-in WhatsApp CRM composer
+        router.push(buildInAppWhatsAppPath({
+          customerId: loan.customer?.id,
+          name: data.customerName || loan.customer?.name,
+          phone: data.phone || loan.customer?.phone,
+          loanId: loan.id,
+          text: data.formattedMessage,
+          messageType: 'pending_emi'
+        }));
       }
     } catch (err) {
       console.error(err);
@@ -726,8 +729,14 @@ export default function LoanDetailPage() {
                     navigator.clipboard.writeText(payUrl);
                   }
                   const waText = `Dear ${loan.customer?.name || 'Borrower'},\n\nPlease pay your loan EMI for ${loan.type} (Loan Ref: LN${1000 + loan.id}) securely via UPI (PhonePe / GPay / Paytm) using your personalized payment link:\n${payUrl}\n\nRegards,\n${loan.company?.name || 'LenQredzo Capital'}`;
-                  const waUrl = `https://api.whatsapp.com/send?phone=${loan.customer?.phone || ''}&text=${encodeURIComponent(waText)}`;
-                  window.open(waUrl, '_blank');
+                  router.push(buildInAppWhatsAppPath({
+                    customerId: loan.customer?.id,
+                    name: loan.customer?.name,
+                    phone: loan.customer?.phone,
+                    loanId: loan.id,
+                    text: waText,
+                    messageType: 'pending_emi'
+                  }));
                 }}
                 style={{
                   height: '36px',

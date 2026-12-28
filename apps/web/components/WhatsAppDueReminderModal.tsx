@@ -1,12 +1,15 @@
 'use client';
 import React, { useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import { API_URL } from '@/lib/api';
+import { buildInAppWhatsAppPath } from '@/lib/whatsapp';
 
 export interface WhatsAppDueReminderModalProps {
   onClose: () => void;
 }
 
 export default function WhatsAppDueReminderModal({ onClose }: WhatsAppDueReminderModalProps) {
+  const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
@@ -56,10 +59,15 @@ export default function WhatsAppDueReminderModal({ onClose }: WhatsAppDueReminde
 
   const handleSendWhatsApp = (item: any) => {
     const rawMsg = lang === 'te' ? item.msgTe : item.msgEn;
-    const cleanPhone = (item.customerPhone || '').replace(/\D/g, '').slice(-10);
-    const encoded = encodeURIComponent(rawMsg);
-    const url = cleanPhone ? `https://wa.me/91${cleanPhone}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
-    window.open(url, '_blank');
+    router.push(buildInAppWhatsAppPath({
+      customerId: item.customerId,
+      name: item.customerName,
+      phone: item.customerPhone,
+      loanId: item.loanId,
+      text: rawMsg,
+      messageType: 'pending_emi'
+    }));
+    onClose();
   };
 
   const handleCopy = (item: any) => {

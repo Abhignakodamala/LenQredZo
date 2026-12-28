@@ -1,5 +1,7 @@
 'use client';
 import React from 'react';
+import { useRouter } from 'next/navigation';
+import { buildInAppWhatsAppPath } from '@/lib/whatsapp';
 
 export interface RestructureAddendumModalProps {
   addendum: any;
@@ -25,6 +27,7 @@ function numberToWordsINR(num: number): string {
 }
 
 export default function RestructureAddendumModal({ addendum, company, onClose }: RestructureAddendumModalProps) {
+  const router = useRouter();
   if (!addendum) return null;
 
   const fmt = (n?: number) => '₹' + Number(n || 0).toLocaleString('en-IN');
@@ -47,8 +50,6 @@ export default function RestructureAddendumModal({ addendum, company, onClose }:
     `*Remaining Installments:* ${rest.newRemainingInstallments} EMIs\n` +
     `*Resumption Date:* ${fmtDate(rest.resumptionDate)}\n\n` +
     `Your loan repayment schedule has been officially rescheduled under the RBI Resolution Framework.`;
-
-  const waUrl = `https://api.whatsapp.com/send?phone=${borrower.phone || ''}&text=${encodeURIComponent(shareText)}`;
 
   return (
     <div style={{
@@ -109,25 +110,35 @@ export default function RestructureAddendumModal({ addendum, company, onClose }:
             >
               🖨️ Print Addendum
             </button>
-            <a
-              href={waUrl}
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              type="button"
+              onClick={() => {
+                router.push(buildInAppWhatsAppPath({
+                  customerId: borrower.id,
+                  name: borrower.name,
+                  phone: borrower.phone,
+                  loanId: addendum.loanRef,
+                  text: shareText,
+                  messageType: 'alert'
+                }));
+                onClose();
+              }}
               style={{
                 background: '#25D366',
                 color: 'white',
-                textDecoration: 'none',
+                border: 'none',
                 padding: '6px 14px',
                 borderRadius: '6px',
                 fontSize: '12px',
                 fontWeight: 600,
+                cursor: 'pointer',
                 display: 'flex',
                 alignItems: 'center',
                 gap: '6px'
               }}
             >
-              📱 Share via WhatsApp
-            </a>
+              📱 Send in App WhatsApp
+            </button>
             <button
               onClick={onClose}
               style={{

@@ -1,6 +1,8 @@
 'use client';
 import React, { useState, useEffect, useMemo } from 'react';
+import { useRouter } from 'next/navigation';
 import { API_URL } from '@/lib/api';
+import { buildInAppWhatsAppPath } from '@/lib/whatsapp';
 
 export interface PreDebitNotificationModalProps {
   loanId?: number; // Optional: if opened from specific loan page
@@ -9,6 +11,7 @@ export interface PreDebitNotificationModalProps {
 }
 
 export default function PreDebitNotificationModal({ loanId, onClose, onSuccess }: PreDebitNotificationModalProps) {
+  const router = useRouter();
   const [loading, setLoading] = useState<boolean>(true);
   const [items, setItems] = useState<any[]>([]);
   const [daysAhead, setDaysAhead] = useState<number>(2); // 48h default
@@ -574,26 +577,36 @@ export default function PreDebitNotificationModal({ loanId, onClose, onSuccess }
                             👁️ Preview
                           </button>
 
-                          {item.waLink && (
-                            <a
-                              href={item.waLink}
-                              target="_blank"
-                              rel="noopener noreferrer"
+                          {(item.customerPhone || item.messagePreview) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                router.push(buildInAppWhatsAppPath({
+                                  customerId: item.customerId,
+                                  name: item.customerName,
+                                  phone: item.customerPhone,
+                                  loanId: item.loanId,
+                                  text: item.messagePreview,
+                                  messageType: 'pending_emi'
+                                }));
+                                onClose();
+                              }}
                               style={{
                                 background: '#25D366',
                                 color: 'white',
-                                textDecoration: 'none',
+                                border: 'none',
                                 padding: '4px 8px',
                                 borderRadius: '6px',
                                 fontSize: '11px',
                                 fontWeight: 700,
                                 display: 'inline-flex',
                                 alignItems: 'center',
-                                gap: '4px'
+                                gap: '4px',
+                                cursor: 'pointer'
                               }}
                             >
                               📱 WhatsApp
-                            </a>
+                            </button>
                           )}
                         </div>
                       </td>

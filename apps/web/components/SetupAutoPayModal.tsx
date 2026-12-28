@@ -1,6 +1,8 @@
 'use client';
 import React, { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { API_URL } from '@/lib/api';
+import { buildInAppWhatsAppPath } from '@/lib/whatsapp';
 
 interface SetupAutoPayModalProps {
   loan: any;
@@ -9,6 +11,7 @@ interface SetupAutoPayModalProps {
 }
 
 export default function SetupAutoPayModal({ loan, onSuccess, onClose }: SetupAutoPayModalProps) {
+  const router = useRouter();
   const [mandateType, setMandateType] = useState<'UPI_AUTOPAY' | 'E_NACH'>('UPI_AUTOPAY');
   const [maxAmount, setMaxAmount] = useState<number>(() => Math.round(Number(loan?.emiAmount || 0) * 1.2));
   const [notes, setNotes] = useState('Recurring monthly EMI collection via NPCI UPI AutoPay.');
@@ -61,11 +64,16 @@ export default function SetupAutoPayModal({ loan, onSuccess, onClose }: SetupAut
   const handleSendWhatsApp = () => {
     if (!createdMandate) return;
     const msg = `Dear ${customer.name},\n\nPlease authorize your recurring UPI AutoPay mandate of ${fmt(loan.emiAmount)} for Loan LN${1000 + loan.id} with ${loan.company?.name || 'LenQredzo Capital'}.\n\n👉 Click to Authorize via PhonePe/GPay:\n${createdMandate.authLink}\n\nOnce authorized, your monthly EMIs will be automatically paid on due dates with zero hassle!\n\nNPCI UMN: ${createdMandate.umn}`;
-    const cleanPhone = String(customer.phone || '').replace(/\D/g, '');
-    const phoneWithCountry = cleanPhone.length === 10 ? '91' + cleanPhone : cleanPhone;
-    const waUrl = `https://web.whatsapp.com/send?phone=${phoneWithCountry}&text=${encodeURIComponent(msg)}`;
-    window.open(waUrl, '_blank');
     setWhatsappSent(true);
+    router.push(buildInAppWhatsAppPath({
+      customerId: customer.id,
+      name: customer.name,
+      phone: customer.phone,
+      loanId: loan.id,
+      text: msg,
+      messageType: 'custom'
+    }));
+    onClose();
   };
 
   return (

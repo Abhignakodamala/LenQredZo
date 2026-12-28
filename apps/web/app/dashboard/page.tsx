@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { API_URL } from '@/lib/api';
+import { buildInAppWhatsAppPath } from '@/lib/whatsapp';
 import Sidebar from '@/components/Sidebar';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -229,7 +230,16 @@ export default function Dashboard() {
       {msgModal && (() => {
         const cleanPhone = (editingPhone || msgModal.phone || '').replace(/\D/g, '').replace(/^91/, '');
         const loanCode = msgModal.loanId ? `LN${1000 + msgModal.loanId}` : '';
-        const waText = encodeURIComponent(`Dear ${msgModal.name}, this is a gentle reminder that your loan EMI ${loanCode ? `(${loanCode}) ` : ''}of ${fmt(msgModal.amount)} is due today. Please complete the payment at the earliest. Thank you! - LenQredzo`);
+        const rawWaText = `Dear ${msgModal.name}, this is a gentle reminder that your loan EMI ${loanCode ? `(${loanCode}) ` : ''}of ${fmt(msgModal.amount)} is due today. Please complete the payment at the earliest. Thank you! - LenQredzo`;
+        const inAppWaHref = cleanPhone
+          ? buildInAppWhatsAppPath({
+              name: msgModal.name,
+              phone: cleanPhone,
+              loanId: msgModal.loanId,
+              text: rawWaText,
+              messageType: 'pending_emi'
+            })
+          : '#';
 
         return (
           <div onClick={() => setMsgModal(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(4px)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
@@ -308,14 +318,14 @@ export default function Dashboard() {
 
               {/* Actions */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-                <a
-                  href={cleanPhone ? `https://wa.me/91${cleanPhone}?text=${waText}` : '#'}
-                  target={cleanPhone ? '_blank' : undefined}
-                  rel="noreferrer"
+                <Link
+                  href={inAppWaHref}
                   onClick={e => {
                     if (!cleanPhone) {
                       e.preventDefault();
                       window.alert('Please enter a valid 10-digit mobile number first.');
+                    } else {
+                      setMsgModal(null);
                     }
                   }}
                   style={{
@@ -334,8 +344,8 @@ export default function Dashboard() {
                     cursor: cleanPhone ? 'pointer' : 'not-allowed'
                   }}
                 >
-                  <span style={{ fontSize: 18 }}>💬</span> Open in WhatsApp
-                </a>
+                  <span style={{ fontSize: 18 }}>💬</span> Open in App WhatsApp
+                </Link>
 
                 <div style={{ display: 'flex', gap: 8 }}>
                   <a
